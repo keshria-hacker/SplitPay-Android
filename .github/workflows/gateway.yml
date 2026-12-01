@@ -84,12 +84,17 @@ jobs:
       - name: Confirm a Chrome binary exists
         run: |
           for candidate in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
-            if [ -x "$candidate" ]; then echo "CHROME_PATH=$candidate" >> "$GITHUB_ENV"; break; fi
+            if [ -x "$candidate" ]; then
+              echo "CHROME_PATH=$candidate" >> "$GITHUB_ENV"
+              export CHROME_PATH="$candidate"
+              break
+            fi
           done
           if [ -z "$CHROME_PATH" ]; then
             echo "::error::no Chrome/Chromium found; the browser suite would silently SKIP"
             exit 1
           fi
+          echo "Using $CHROME_PATH"
       - name: npm run e2e:browser
         # The script exits 0 when it finds no browser, which would hide a
         # regression. Turn a SKIP into a failure here.
