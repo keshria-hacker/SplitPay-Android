@@ -1,0 +1,822 @@
+openapi: 3.0.3
+info:
+  title: SplitPay Gateway API
+  version: 1.1.0
+  summary: Merchant/customer order backend for SplitPay.
+  description: |
+    A self-hosted coordination record for split UPI orders.
+
+    **Nothing here moves money.** A payer claim or a merchant's bank-notification
+    alert marks a part OBSERVED (an alert). Only a statement line matched by the
+    merchant moves a part to RECONCILED.
+
+    Amounts are integer paise (`amountPaise`) plus a two-decimal string
+    (`amount`, e.g. `"1666.00"`). Orders are whole rupees, parts are ₹1–₹1,999,
+    and the order total is capped at ₹10,000.
+
+    Authentication:
+      * Merchant routes — `X-Merchant-Key: spk_<merchantId>_<32 hex>`
+      * Enrollment — `X-Admin-Token` when SPLITPAY_ADMIN_TOKEN is configured
+      * Payer routes — only the order token taken from the QR
+
+    The operator console lives at `/admin` (token login, session cookie, CSRF)
+    and is not part of this JSON API.
+servers:
+  - url: https://gateway.example.com
+    description: Your gateway. The Android app refuses non-HTTPS URLs.
+tags:
+  - name: admin
+  - name: merchant
+  - name: payer
+  - name: system
+
+paths:
+  /healthz:
+    get:
+      tags: [system]
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: The service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+                  service: { type: string, example: splitpay-gateway }
+                  time: { type: string, format: date-time }
+
+  /api/v1/merchants:
+    post:
+      tags: [admin]
+      summary: Enroll a merchant
+      description: Returns the API key and webhook secret exactly once. 201 on creation.
+      security:
+        - AdminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 80, example: Sharma Traders }
+                webhookUrl: { type: string, format: uri, example: https://shop.example.com/splitpay-hook }
+      responses:
+        '201':
+          description: Merchant created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  merchantId: { type: string, pattern: '^[a-f0-9]{12}$' }
+                  name: { type: string }
+                  apiKey: { type: string, pattern: '^spk_[a-f0-9]{12}_[a-f0-9]{32}$' }
+                  webhookSecret: { type: string }
+                  note: { type: string }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/merchant:
+    get:
+      tags: [merchant]
+      summary: Merchant profile and receiving accounts
+      security:
+        - MerchantKey: []
+      responses:
+        '200':
+          description: The profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/merchant/accounts:
+    put:
+      tags: [merchant]
+      summary: Replace the receiving UPI IDs
+      description: 1–12 unique VPAs; the first is the primary account in the QR.
+      security:
+        - MerchantKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accounts]
+              properties:
+                accounts:
+                  type: array
+                  maxItems: 12
+                  items: { type: string, example: sharma@bank }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/merchant/webhook:
+    put:
+      tags: [merchant]
+      summary: Set the webhook URL
+      security:
+        - MerchantKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string, format: uri, example: https://shop.example.com/splitpay-hook }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/orders:
+    post:
+      tags: [merchant]
+      summary: Create a split order
+      description: |
+        `merchantOrderId` is idempotent per merchant: repeating it with the same
+        amount returns the existing order with 200; a different amount is 409
+        `ORDER_AMOUNT_MISMATCH`.
+      security:
+        - MerchantKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amountRupees: { type: string, example: '4998', description: Whole rupees or up to 2 decimals. }
+                amountPaise: { type: integer, example: 499800 }
+                note: { type: string, maxLength: 100 }
+                merchantOrderId: { type: string, maxLength: 64 }
+                partCount: { type: integer, minimum: 1, description: Optional explicit number of parts. }
+      responses:
+        '201':
+          description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '200':
+          description: Existing order for that merchantOrderId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [merchant]
+      summary: List recent orders
+      security:
+        - MerchantKey: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orders:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/orders/{orderId}:
+    get:
+      tags: [merchant]
+      summary: One order
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/orders/{orderId}/cancel:
+    post:
+      tags: [merchant]
+      summary: Cancel an order
+      description: Refused once any part is reconciled (`ALREADY_RECONCILED`).
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Cancelled (or already cancelled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/orders/{orderId}/reconcile:
+    post:
+      tags: [merchant]
+      summary: Match a bank statement against parts
+      description: |
+        Send `entries` or a `csv` file (≤ 256 KB), not both. A part is reconciled
+        only when exactly one open part matches its amount; a UTR breaks equal-amount
+        ties and may not be reused on another part. Ambiguous rows are returned
+        untouched and never guessed.
+
+        `dryRun: true` makes exactly the same decisions without writing, which is
+        what the app and console preview. A cancelled order is refused with
+        `ORDER_CANCELLED`.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entries:
+                  type: array
+                  maxItems: 200
+                  items: { $ref: '#/components/schemas/StatementEntry' }
+                csv:
+                  type: string
+                  maxLength: 262144
+                  description: CSV/TSV statement text (header row required).
+                dryRun:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: Decisions (and the updated order unless dryRun)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/orders/{orderId}/observe:
+    post:
+      tags: [merchant]
+      summary: Report a part seen by the merchant device
+      description: An alert at evidence level 2. Never settlement.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PartReport'
+                - type: object
+                  properties:
+                    via: { type: string, enum: [merchant_device] }
+      responses:
+        '200':
+          description: The updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/orders/{orderId}/stream:
+    get:
+      tags: [merchant]
+      summary: Server-Sent Events stream of order state
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: |
+            `text/event-stream`. The first frame is the current order; another is
+            sent on every change. A keep-alive comment every 20 s.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/orders/{orderId}/sessions:
+    get:
+      tags: [merchant]
+      summary: Payment sessions for an order
+      description: |
+        The YouPI Phase 1 slot queue. A receiving account holds at most one open
+        session; any other session waits in `INITIATED` until the slot frees.
+        Expired clocks are settled before answering.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: '#/components/schemas/PaymentSession' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [merchant]
+      summary: Open a payment session for one part
+      description: |
+        Takes the account's slot immediately when it is free (`ACTIVE`, a 5-minute
+        clock) and otherwise queues as `INITIATED`. One session per part; a second
+        one is `409 SESSION_EXISTS`.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [partNo]
+              properties:
+                partNo: { type: integer, minimum: 1, example: 1 }
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/sessions/{sessionId}:
+    get:
+      tags: [merchant]
+      summary: One session, with its slot and clocks
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/sessions/{sessionId}/paid:
+    post:
+      tags: [merchant]
+      summary: The payer says they have paid
+      description: |
+        `ACTIVE` → `PROCESSING` and starts the 30-second window. Refused while
+        still queued (`SESSION_NOT_ACTIVE`), after the 5-minute clock ran out
+        (`SESSION_EXPIRED`) or once closed (`SESSION_CLOSED`). Idempotent while
+        already `PROCESSING`.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: The session in PROCESSING
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/sessions/{sessionId}/observed:
+    post:
+      tags: [merchant]
+      summary: An observation confirms the attempt
+      description: |
+        Closes the session `OBSERVED_SUCCESS` and frees the account's slot for the
+        next queued session. An alert, not settlement — `parts` is untouched.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: The closed session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/sessions/{sessionId}/failed:
+    post:
+      tags: [merchant]
+      summary: Close a session as failed
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: The closed session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/sessions/{sessionId}/cancel:
+    post:
+      tags: [merchant]
+      summary: Cancel a session
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: The closed session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/order/{token}:
+    get:
+      tags: [payer]
+      summary: Public order view (the token is in the QR)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/OrderToken'
+      responses:
+        '200':
+          description: The order without merchant identifying fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/order/{token}/claim:
+    post:
+      tags: [payer]
+      summary: Report a part paid
+      description: |
+        An alert at evidence level 1, deduplicated and never treated as settlement.
+        A repeated claim that adds no new reference emits no extra webhook.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/OrderToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PartReport'
+                - type: object
+                  properties:
+                    via: { type: string, enum: [payer_app, payer_web] }
+      responses:
+        '200':
+          description: The updated public order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+components:
+  securitySchemes:
+    MerchantKey:
+      type: apiKey
+      in: header
+      name: X-Merchant-Key
+      description: Merchant API key, `spk_<merchantId>_<32 hex>`.
+    AdminToken:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+      description: The SPLITPAY_ADMIN_TOKEN value.
+
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^ord_[a-f0-9]{16}$' }
+    OrderToken:
+      name: token
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-f0-9]{32}$' }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string, example: 'ses_9f1c4d2e-7a3b-4c5d-8e6f-0a1b2c3d4e5f' }
+
+  responses:
+    BadRequest:
+      description: Invalid input (`code` explains which rule)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: No such order, part or merchant
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: |
+        A state conflict — `REFERENCE_ALREADY_USED`, `ALREADY_RECONCILED`,
+        `ORDER_CANCELLED`, `ORDER_AMOUNT_MISMATCH`, `SESSION_EXISTS`,
+        `SESSION_NOT_ACTIVE`, `SESSION_EXPIRED`, `SESSION_CLOSED`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string, example: A valid merchant API key is required }
+        code: { type: string, example: UNAUTHORIZED }
+
+    MerchantProfile:
+      type: object
+      properties:
+        id: { type: string, example: a1b2c3d4e5f6 }
+        name: { type: string, example: Sharma Traders }
+        accounts:
+          type: array
+          items: { type: string, example: sharma@bank }
+        webhookUrl: { type: string, example: https://shop.example.com/splitpay-hook }
+        createdAt: { type: string, format: date-time }
+
+    Part:
+      type: object
+      properties:
+        partNo: { type: integer, example: 1 }
+        amountPaise: { type: integer, example: 166600 }
+        amount: { type: string, example: '1666.00' }
+        accountVpa: { type: string, example: sharma@bank }
+        status:
+          type: string
+          enum: [PENDING, OBSERVED, RECONCILED]
+        utr: { type: string, nullable: true, example: '123456789012' }
+        txnRef: { type: string, nullable: true }
+        approvalRef: { type: string, nullable: true }
+        evidenceLevel:
+          type: integer
+          description: 0 nothing, 1 payer claim, 2 merchant device alert, 3 statement match.
+          enum: [0, 1, 2, 3]
+        source: { type: string, nullable: true, example: payer }
+        claimedVia: { type: string, nullable: true, example: payer_app }
+        claimedAt: { type: string, format: date-time, nullable: true }
+        reconciledAt: { type: string, format: date-time, nullable: true }
+
+    Order:
+      type: object
+      properties:
+        id: { type: string, example: ord_1a2b3c4d5e6f7a8b }
+        token: { type: string, example: 5da779c31d3aed1bf5ac15af9caacb06 }
+        merchantOrderId: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [CREATED, PARTIALLY_OBSERVED, OBSERVED, RECONCILED, CANCELLED]
+        currency: { type: string, example: INR }
+        amountPaise: { type: integer, example: 499800 }
+        amount: { type: string, example: '4998.00' }
+        note: { type: string }
+        merchant:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+        primaryAccount: { type: string, example: sharma@bank }
+        accounts:
+          type: array
+          items: { type: string }
+        orderUri: { type: string, example: 'upi://pay?pa=sharma@bank&pn=Sharma%20Traders&cu=INR&spl=…' }
+        parts:
+          type: array
+          items: { $ref: '#/components/schemas/Part' }
+        observedPaise: { type: integer }
+        reconciledPaise: { type: integer }
+        observedAmount: { type: string, example: '1666.00' }
+        reconciledAmount: { type: string, example: '0.00' }
+        partsCount: { type: integer, example: 3 }
+        partsObserved: { type: integer, example: 1 }
+        partsReconciled: { type: integer, example: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    PaymentSession:
+      type: object
+      description: |
+        One payer attempt on one part, holding its account's slot while open.
+        `OBSERVED_SUCCESS` is an alert, not settlement.
+      properties:
+        id: { type: string, example: ses_9f1c4d2e-7a3b-4c5d-8e6f-0a1b2c3d4e5f }
+        orderId: { type: string, example: ord_1a2b3c4d5e6f7a8b }
+        partNo: { type: integer, example: 1 }
+        accountVpa: { type: string, example: sharma@bank }
+        amountPaise: { type: integer, example: 166600 }
+        amount: { type: string, example: '1666.00' }
+        status:
+          type: string
+          enum: [INITIATED, ACTIVE, PROCESSING, OBSERVED_SUCCESS, EXPIRED, FAILED, CANCELLED]
+        createdAt: { type: string, format: date-time }
+        activatedAt: { type: string, format: date-time, nullable: true }
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: The 5-minute ACTIVE deadline.
+        processingExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: The 30-second PROCESSING deadline.
+        closedAt: { type: string, format: date-time, nullable: true }
+
+    PartReport:
+      type: object
+      required: [partNo]
+      properties:
+        partNo: { type: integer, minimum: 1, example: 1 }
+        utr: { type: string, pattern: '^[0-9]{12}$', example: '123456789012' }
+        txnRef:
+          type: string
+          pattern: '^[\x21-\x7E]{12,35}$'
+          description: The UPI app's own reference (12–35 printable characters).
+        approvalRef: { type: string, description: Optional approver reference. }
+
+    StatementEntry:
+      type: object
+      description: One credit line. `amountPaise` or `amountRupees` is required.
+      properties:
+        amountPaise: { type: integer, example: 166600 }
+        amountRupees: { type: string, example: '1666' }
+        utr: { type: string, pattern: '^[0-9]{12}$' }
+        accountVpa: { type: string, example: sharma@bank }
+
+    ReconcileResult:
+      type: object
+      properties:
+        order: { $ref: '#/components/schemas/Order' }
+        dryRun: { type: boolean }
+        matched:
+          type: array
+          items:
+            type: object
+            properties:
+              partNo: { type: integer }
+              amountPaise: { type: integer }
+              utr: { type: string, nullable: true }
+        reconciled:
+          type: array
+          items: { type: integer }
+        unmatched:
+          type: array
+          items: { $ref: '#/components/schemas/UnmatchedEntry' }
+        ambiguous:
+          type: array
+          items: { $ref: '#/components/schemas/UnmatchedEntry' }
+        warnings:
+          type: array
+          description: Present when a `csv` was sent; one entry per unreadable row.
+          items:
+            type: object
+            properties:
+              line: { type: integer }
+              message: { type: string }
+
+    UnmatchedEntry:
+      type: object
+      properties:
+        amountPaise: { type: integer }
+        utr: { type: string, nullable: true }
+        candidates:
+          type: array
+          items: { type: integer }

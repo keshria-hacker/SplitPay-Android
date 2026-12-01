@@ -1,0 +1,39 @@
+# SplitPay Gateway — single container, one SQLite volume.
+#
+#   cp .env.example .env      # set SPLITPAY_ADMIN_TOKEN (required)
+#   docker compose up -d
+#   docker compose logs -f
+#
+# Put a TLS terminator (Caddy, nginx, Cloudflare Tunnel) in front: the Android
+# app refuses non-HTTPS gateway URLs. See docs/DEPLOYMENT.md.
+
+services:
+  gateway:
+    build: .
+    image: splitpay-gateway:local
+    container_name: splitpay-gateway
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Fail fast instead of starting with open enrollment.
+      SPLITPAY_ADMIN_TOKEN: ${SPLITPAY_ADMIN_TOKEN:?set SPLITPAY_ADMIN_TOKEN in server/.env}
+      # Inside the container the port is fixed; SPLITPAY_PORT only maps the host side.
+      PORT: "8080"
+      SPLITPAY_DB_FILE: /data/splitpay_gateway.sqlite
+    ports:
+      - "${SPLITPAY_PORT:-8080}:8080"
+    volumes:
+      - splitpay-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  splitpay-data:

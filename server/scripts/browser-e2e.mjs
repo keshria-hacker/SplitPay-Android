@@ -1,0 +1,428 @@
+/* SplitPay — real-browser end-to-end check.
+ *
+ * Serves the app's WebView assets over HTTP, drives them in headless Chrome
+ * through the DevTools protocol (no Playwright, no dependencies), and does the
+ * same for the gateway console: login, order detail, statement preview.
+ *
+ *   cd server && npm run e2e:browser
+ *
+ * Skips (exit 0) when no Chrome/Edge binary can be found. Exits non-zero on
+ * the first failed check, and prints every console error the pages produced.
+ */
+
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createServer as createProbe } from 'node:net';
+import { spawn } from 'node:child_process';
+import { createReadStream, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join, dirname, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SERVER_ROOT = join(HERE, '..');
+const APP_ASSETS = join(SERVER_ROOT, '..', 'app', 'src', 'main', 'assets');
+const ADMIN_TOKEN = 'browser-e2e-token';
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  join(process.env.LOCALAPPDATA || '', 'Google/Chrome/Application/chrome.exe'),
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+};
+
+const checks = [];
+const pageErrors = [];
+
+async function step(name, fn) {
+  try {
+    const detail = await fn();
+    checks.push({ name, ok: true });
+    console.log(`✔ ${name}${detail ? ' — ' + detail : ''}`);
+    return detail;
+  } catch (err) {
+    checks.push({ name, ok: false });
+    console.log(`✖ ${name} — ${err.message}`);
+    throw err;
+  }
+}
+
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = createProbe();
+  probe.once('error', reject);
+  probe.listen(0, '127.0.0.1', () => {
+    const { port } = probe.address();
+    probe.close(() => resolve(port));
+  });
+});
+
+function serveAssets(port) {
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (path === '/favicon.ico') {
+      res.writeHead(204).end();
+      return;
+    }
+    const rel = normalize(path === '/' ? '/index.html' : path).replace(/^([/\\])+/, '');
+    if (rel.includes('..')) {
+      res.writeHead(403).end('no');
+      return;
+    }
+    const file = join(APP_ASSETS, rel);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      console.log(`   (404 ${path})`);
+      res.writeHead(404).end('not found');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[extname(file)] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    });
+    createReadStream(file).pipe(res);
+  });
+  return new Promise(resolve => {
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
+}
+
+// ─── tiny CDP client ──────────────────────────────────────────────
+
+class Cdp {
+  constructor(url) {
+    this.url = url;
+    this.nextId = 0;
+    this.pending = new Map();
+    this.events = [];
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.url);
+    await new Promise((resolve, reject) => {
+      this.ws.onopen = resolve;
+      this.ws.onerror = () => reject(new Error('CDP socket failed'));
+    });
+    this.ws.onmessage = event => {
+      const msg = JSON.parse(event.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+        return;
+      }
+      this.events.push(msg);
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params.exceptionDetails;
+        pageErrors.push(d.exception?.description || d.text);
+      }
+      if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
+        pageErrors.push(msg.params.entry.text);
+      }
+      if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        pageErrors.push(msg.params.args.map(a => a.value ?? a.description ?? '').join(' '));
+      }
+    };
+    await this.send('Runtime.enable');
+    await this.send('Page.enable');
+    await this.send('Log.enable');
+  }
+
+  send(method, params = {}) {
+    const id = ++this.nextId;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error(`${method} timed out`));
+      }, 20_000);
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+    }
+    return res.result.value;
+  }
+
+  async waitFor(expression, label, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    let last = '';
+    while (Date.now() < deadline) {
+      try {
+        if (await this.eval(`!!(${expression})`)) return;
+      } catch (err) {
+        last = err.message;
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error(`timed out waiting for ${label}${last ? ' (' + last + ')' : ''}`);
+  }
+
+  close() {
+    try { this.ws.close(); } catch { /* already closed */ }
+  }
+}
+
+async function launchChrome(binary, port, userDataDir) {
+  const child = spawn(binary, [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-dev-shm-usage',
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${userDataDir}`,
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'ignore'] });
+
+  for (let i = 0; i < 100; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const targets = await res.json();
+      const page = targets.find(t => t.type === 'page');
+      if (page) return { child, page };
+    } catch { /* not up yet */ }
+    await new Promise(r => setTimeout(r, 150));
+  }
+  child.kill();
+  throw new Error('Chrome did not expose a debugging target');
+}
+
+// ─── console fixtures ─────────────────────────────────────────────
+
+async function api(base, path, { method = 'GET', key, body } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(key ? { 'X-Merchant-Key': key } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
+
+const chromeBin = CHROME_CANDIDATES.find(p => existsSync(p));
+if (!chromeBin) {
+  console.log('SKIP: no Chrome/Edge binary found — set CHROME_PATH to run this.');
+  process.exit(0);
+}
+
+const workDir = mkdtempSync(join(tmpdir(), 'splitpay-browser-e2e-'));
+const appPort = await freePort();
+const gatewayPort = await freePort();
+const assets = await serveAssets(appPort);
+const base = `http://127.0.0.1:${gatewayPort}`;
+
+const gateway = spawn(process.execPath, ['src/index.js'], {
+  cwd: SERVER_ROOT,
+  env: {
+    ...process.env,
+    PORT: String(gatewayPort),
+    HOST: '127.0.0.1',
+    SPLITPAY_ADMIN_TOKEN: ADMIN_TOKEN,
+    SPLITPAY_DB_FILE: join(workDir, 'gateway.sqlite'),
+    SPLITPAY_WEBHOOK_INTERVAL_MS: '60000',
+    SPLITPAY_RATE_LIMIT: '5000',
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+const gatewayLogs = [];
+gateway.stdout.on('data', d => gatewayLogs.push(String(d)));
+gateway.stderr.on('data', d => gatewayLogs.push(String(d)));
+
+let chrome = null;
+let cdp = null;
+let exitCode = 0;
+
+try {
+  for (let i = 0; i < 80; i++) {
+    try {
+      if ((await fetch(base + '/healthz')).ok) break;
+    } catch { /* starting */ }
+    await new Promise(r => setTimeout(r, 150));
+  }
+
+  // Seed one merchant + order so the console has something real to show.
+  const enrolledRes = await fetch(base + '/api/v1/merchants', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Token': ADMIN_TOKEN },
+    body: JSON.stringify({ name: 'Browser Traders' }),
+  });
+  const merchant = await enrolledRes.json();
+  await api(base, '/api/v1/merchant/accounts', {
+    method: 'PUT', key: merchant.apiKey, body: { accounts: ['browser@bank'] },
+  });
+  const order = await api(base, '/api/v1/orders', {
+    method: 'POST', key: merchant.apiKey,
+    body: { amountRupees: '1500', partCount: '1', note: 'Browser E2E' },
+  });
+
+  const debugPort = await freePort();
+  const launched = await launchChrome(chromeBin, debugPort, join(workDir, 'chrome'));
+  chrome = launched.child;
+  cdp = new Cdp(launched.page.webSocketDebuggerUrl);
+  await cdp.connect();
+
+  await step('the app boots in a browser with no page errors', async () => {
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${appPort}/index.html` });
+    await cdp.waitFor('document.readyState === "complete"', 'app load');
+    // The app declares its globals as top-level const/function in classic
+    // scripts, so they are lexical globals rather than window properties.
+    await cdp.waitFor(
+      'typeof FSM !== "undefined" && typeof S !== "undefined" && typeof toStep3 === "function" && typeof Gateway !== "undefined"',
+      'app globals',
+    );
+    assert.equal(await cdp.eval('typeof Gateway.available === "function" && Gateway.available()'), false,
+      'no native bridge in a browser');
+    return 'globals ready';
+  });
+
+  await step('a 4998 split renders three 1666 parts', async () => {
+    await cdp.eval('FSM.go(FSM.ST.AMOUNT)');
+    await cdp.eval(`
+      (() => {
+        document.getElementById('iamt').value = '4998';
+        syncChips();
+        toStep3();
+      })()
+    `);
+    const state = await cdp.eval('({ state: FSM.state, splits: S.splits.slice(), total: S.total })');
+    assert.equal(state.total, 4998);
+    assert.deepEqual(state.splits, [1666, 1666, 1666]);
+    const visible = await cdp.eval('document.getElementById("sc3").classList.contains("active")');
+    assert.equal(visible, true, 'the plan screen is on');
+
+    // Parts paint inside a requestAnimationFrame, and the amounts are input
+    // values, so read the inputs rather than innerText.
+    await cdp.waitFor('document.querySelectorAll("#split-preview .spi").length === 3', 'part rows');
+    const parts = await cdp.eval(`Array.from(document.querySelectorAll('#split-preview .spi input')).map(i => i.value)`);
+    assert.deepEqual(parts, ['1666', '1666', '1666']);
+    const summary = await cdp.eval('document.getElementById("sum-check").innerText');
+    assert.match(summary, /₹4,998 via 3 parts/);
+    return 'plan painted';
+  });
+
+  await step('the merchant home shows today\'s totals before any gateway is set', async () => {
+    const home = await cdp.eval(`(() => {
+      gwLoadHomeTotals();
+      return {
+        fn: typeof gwLoadHomeTotals,
+        claimed: document.getElementById('mh-claimed').textContent,
+        observed: document.getElementById('mh-observed').textContent,
+        reconciled: document.getElementById('mh-reconciled').textContent,
+        note: document.getElementById('mh-refreshed').textContent,
+        m1: !!document.getElementById('scm1'),
+      };
+    })()`);
+    assert.equal(home.m1, true);
+    assert.equal(home.fn, 'function');
+    assert.equal(home.claimed, '−');
+    assert.equal(home.observed, '−');
+    assert.match(home.note, /connect a gateway/);
+    return 'home strip wired';
+  });
+
+  await step('the statement-import controls exist in the merchant sheet', async () => {
+    const controls = await cdp.eval(`({
+      fn: typeof gwPreviewStatement,
+      edit: typeof gwStatementEdited,
+      file: !!document.getElementById('gq-csv'),
+      preview: !!document.getElementById('gq-preview'),
+      commit: !!document.getElementById('gq-commit-btn'),
+      oninput: document.getElementById('gq-reconcile').getAttribute('oninput'),
+    })`);
+    assert.equal(controls.fn, 'function');
+    assert.equal(controls.edit, 'function');
+    assert.equal(controls.file, true);
+    assert.equal(controls.preview, true);
+    assert.equal(controls.commit, true);
+    assert.equal(controls.oninput, 'gwStatementEdited()');
+    return 'file picker + preview wired';
+  });
+
+  await step('the console login page loads and accepts the token', async () => {
+    await cdp.send('Page.navigate', { url: `${base}/admin` });
+    await cdp.waitFor('document.querySelector("#token")', 'login form');
+    await cdp.eval('document.getElementById("token").value = ' + JSON.stringify(ADMIN_TOKEN) + '; document.querySelector("form").submit();');
+    await cdp.waitFor('location.pathname === "/admin" && document.body.innerText.includes("Today")', 'dashboard');
+    return 'signed in';
+  });
+
+  await step('the orders page lists the seeded order and opens it', async () => {
+    await cdp.send('Page.navigate', { url: `${base}/admin/orders` });
+    await cdp.waitFor('document.body.innerText.includes("Browser Traders")', 'orders table');
+    await cdp.eval(`document.querySelector('a[href^="/admin/orders/ord_"]').click()`);
+    await cdp.waitFor('document.body.innerText.includes("Timeline")', 'order detail');
+    const text = await cdp.eval('document.body.innerText');
+    assert.match(text, /₹1500\.00/);
+    assert.match(text, /Browser E2E/);
+    return 'detail rendered';
+  });
+
+  await step('a statement previews in the console UI', async () => {
+    await cdp.send('Page.navigate', { url: `${base}/admin/statements?order=${order.json.id}` });
+    await cdp.waitFor('document.getElementById("statement-text")', 'statement form');
+    await cdp.eval(`
+      (() => {
+        const form = document.querySelector('form[action="/admin/statements"]');
+        document.getElementById('statement-text').value =
+          'Date,Narration,Deposit Amt\\n01/10/2026,"UPI/123456789012/BROWSER, TRADERS",1500';
+        form.querySelector('button[value="preview"]').click();
+      })()
+    `);
+    await cdp.waitFor('document.body.innerText.includes("will match")', 'preview page');
+    const text = await cdp.eval('document.body.innerText');
+    assert.match(text, /1 will match/);
+    assert.match(text, /Will reconcile part 1/);
+    return 'preview rendered';
+  });
+
+  await step('no page produced a JavaScript error', async () => {
+    // Headless Chrome refuses navigator.vibrate without a user gesture; the
+    // app's haptic() call is otherwise harmless.
+    const unexpected = pageErrors.filter(e => !/favicon|vibrate/i.test(e));
+    assert.deepEqual(unexpected, [], 'console errors: ' + unexpected.join(' | '));
+    return 'clean console';
+  });
+
+  console.log(`\n${checks.filter(c => c.ok).length}/${checks.length} browser checks passed.`);
+} catch {
+  exitCode = 1;
+  console.log(`\nStopped after ${checks.filter(c => c.ok).length} passing check(s).`);
+  if (pageErrors.length) console.log('\n--- page errors ---\n' + pageErrors.join('\n'));
+  if (gatewayLogs.length) console.log('\n--- gateway log ---\n' + gatewayLogs.join('').trim());
+} finally {
+  cdp?.close();
+  chrome?.kill();
+  gateway.kill();
+  assets.close();
+  await new Promise(r => setTimeout(r, 200));
+  try { rmSync(workDir, { recursive: true, force: true }); } catch { /* windows lock */ }
+}
+
+process.exit(exitCode);

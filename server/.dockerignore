@@ -1,0 +1,24 @@
+# Secrets — never bake these into an image
+.env
+.env.*
+!.env.example
+
+# Local state
+data/
+backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Development-only material
+test/
+docs/
+node_modules/
+package-lock.json
+
+# Editor / OS noise
+.git/
+.github/
+.DS_Store
+Thumbs.db
+*.log

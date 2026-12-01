@@ -1,0 +1,19 @@
+{
+  "name": "splitpay-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Opt-in merchant/customer order backend for SplitPay: server-side split plans, part claims, statement reconciliation and signed webhooks.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "backup": "node scripts/backup.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:browser": "node scripts/browser-e2e.mjs",
+    "e2e:visual": "node scripts/visual-e2e.mjs"
+  },
+  "license": "MIT"
+}

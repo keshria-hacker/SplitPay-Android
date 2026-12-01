@@ -1,0 +1,314 @@
+/* SplitPay — public payer page (WS-5).
+ *
+ * Served only from /o/static/receipt.css and referenced by a page whose CSP is
+ * `default-src 'none'; style-src 'self'` — so everything here must live in
+ * this file: no @import, no web fonts, no inline style attribute anywhere.
+ * The page must stay readable with JavaScript disabled, in print, and in dark
+ * mode.
+ */
+
+/* Ink & paper, matching the app: a receipt is a sheet of it. */
+:root {
+  --ink: #17191e;
+  --muted: #5f6878;
+  --line: #cfc9b8;
+  --paper: #fbf9f3;
+  --wash: #efebe0;
+  --accent: #1b5436;
+  --accent-ink: #fbf9f3;
+  --ok-bg: #e3efe6;
+  --ok-ink: #14532d;
+  --warn-bg: #fbf1de;
+  --warn-ink: #7a4500;
+  --wait-bg: #efebe0;
+  --wait-ink: #3b4455;
+  --radius: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e6e1d6;
+    --muted: #8d98a3;
+    --line: #333a44;
+    --paper: #14161a;
+    --wash: #1c1f25;
+    --accent: #6abeab;
+    --accent-ink: #08150f;
+    --ok-bg: #132420;
+    --ok-ink: #9be6b9;
+    --warn-bg: #231b00;
+    --warn-ink: #f3c486;
+    --wait-bg: #23272e;
+    --wait-ink: #c6ccd6;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 24px 16px 40px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.5 "Iowan Old Style", Georgia, "Times New Roman", serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+.page, .foot { max-width: 680px; margin: 0 auto; }
+.page { display: block; }
+
+h1 { margin: 4px 0 0; font-size: 1.65rem; line-height: 1.2; }
+h2 {
+  margin: 36px 0 12px;
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+p { margin: 8px 0; }
+
+.eyebrow {
+  margin: 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.amount {
+  margin: 12px 0 6px;
+  font-size: 2.6rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.status { margin: 0 0 10px; }
+.meta { color: var(--muted); font-size: 0.92rem; }
+.ref { color: var(--muted); font-size: 0.8rem; }
+.lede { color: var(--ink); }
+.fine, .hint { color: var(--muted); font-size: 0.85rem; }
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  word-break: break-all;
+}
+.small { font-size: 0.85rem; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--wait-bg);
+  color: var(--wait-ink);
+}
+.badge.s-observed,
+.badge.s-partially_observed { background: var(--warn-bg); color: var(--warn-ink); }
+.badge.s-reconciled { background: var(--ok-bg); color: var(--ok-ink); }
+.badge.s-created { background: var(--wait-bg); color: var(--wait-ink); }
+.badge.s-cancelled { background: var(--warn-bg); color: var(--warn-ink); }
+
+.banner {
+  margin: 18px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  font-size: 0.94rem;
+}
+.banner.ok { background: var(--ok-bg); color: var(--ok-ink); border-color: var(--ok-ink); }
+.banner.warn { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-ink); }
+
+.progress { margin: 22px 0 4px; }
+progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wash);
+  overflow: hidden;
+}
+progress::-webkit-progress-bar { background: var(--wash); border-radius: 999px; }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+
+table.parts {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+table.parts th {
+  text-align: left;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+table.parts td {
+  padding: 10px 10px 10px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+table.parts tbody tr:last-child td { border-bottom: 0; }
+
+ul.pay { list-style: none; margin: 0; padding: 0; }
+ul.pay li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--wash);
+}
+.pay-label { font-size: 0.95rem; }
+
+a.button,
+.claim button {
+  display: inline-block;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.button:focus-visible,
+.claim button:focus-visible,
+.claim input:focus-visible,
+.claim select:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+details.scan { margin-top: 14px; }
+summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+  color: var(--accent);
+}
+.qrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 10px;
+}
+figure.qr { margin: 0; text-align: center; }
+figure.qr svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+figure.qr figcaption { margin-top: 6px; font-size: 0.82rem; color: var(--muted); }
+
+.claim {
+  display: grid;
+  gap: 14px;
+  max-width: 420px;
+}
+.claim label { display: grid; gap: 6px; font-weight: 600; font-size: 0.95rem; }
+.claim input,
+.claim select {
+  font: inherit;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.claim button { justify-self: start; }
+
+.receipt {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--wash);
+}
+.receipt h2 { margin-top: 0; }
+dl.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 18px;
+  margin: 0 0 16px;
+}
+dl.facts dt {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+dl.facts dd { margin: 2px 0 0; font-weight: 600; }
+.receipt table.parts td,
+.receipt table.parts th { border-bottom-color: var(--line); }
+
+.foot {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Narrow screens: each part becomes a labelled row instead of a table. */
+@media (max-width: 560px) {
+  body { padding: 18px 14px 32px; }
+  .amount { font-size: 2.15rem; }
+  table.parts thead { display: none; }
+  table.parts, table.parts tbody, table.parts tr, table.parts td { display: block; width: 100%; }
+  table.parts tr {
+    padding: 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  table.parts td {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+    border: 0;
+  }
+  table.parts td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.8rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    flex: 0 0 auto;
+  }
+  table.parts td:first-child::before { content: "Part"; }
+}
+
+@media print {
+  :root {
+    --ink: #000;
+    --muted: #444;
+    --paper: #fff;
+    --wash: #fff;
+    --line: #bbb;
+  }
+  body { padding: 0; }
+  a.button, .claim, details.scan, .progress progress { display: none; }
+  .receipt { break-inside: avoid; }
+  .foot { border-top: 0; }
+}

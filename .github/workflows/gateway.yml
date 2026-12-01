@@ -1,0 +1,102 @@
+name: Gateway
+
+# The gateway has no dependencies and no build step, so these jobs are short.
+# They exist because nothing else guards the server: the API contract, the
+# statement bounds and the payer page are all easy to break silently.
+on:
+  push:
+    branches: [main, master, SplitPay]
+    paths:
+      - 'server/**'
+      - 'app/src/main/assets/**'
+      - '.github/workflows/gateway.yml'
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'app/src/main/assets/**'
+      - '.github/workflows/gateway.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gateway-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: server
+
+jobs:
+  unit:
+    name: Unit tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24] # engines: >=22.13 (node:sqlite)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: node --check every source file
+        run: for f in src/*.js; do node --check "$f"; done
+      - name: npm test
+        run: npm test
+
+  contracts:
+    name: Documentation contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Separate and named so a broken openapi.yaml or .env.example is obvious
+      # in the checks list instead of hidden inside the unit suite.
+      - name: openapi.yaml, .env.example and the app's QR contract
+        run: >
+          node --test
+          test/docs-contract.test.js
+          test/app-contract.test.js
+
+  e2e:
+    name: Live end-to-end (22 checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: npm run e2e
+        run: npm run e2e
+
+  browser:
+    name: Browser end-to-end (8 checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Confirm a Chrome binary exists
+        run: |
+          for candidate in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$candidate" ]; then echo "CHROME_PATH=$candidate" >> "$GITHUB_ENV"; break; fi
+          done
+          if [ -z "$CHROME_PATH" ]; then
+            echo "::error::no Chrome/Chromium found; the browser suite would silently SKIP"
+            exit 1
+          fi
+      - name: npm run e2e:browser
+        # The script exits 0 when it finds no browser, which would hide a
+        # regression. Turn a SKIP into a failure here.
+        run: |
+          set -o pipefail
+          npm run e2e:browser | tee /tmp/browser-e2e.log
+          if grep -q '^SKIP:' /tmp/browser-e2e.log; then
+            echo "::error::browser suite skipped instead of running"
+            exit 1
+          fi
