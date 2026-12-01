@@ -29,6 +29,12 @@ SPLITPAY_ADMIN_TOKEN=<32+ random bytes>    # console login AND enrollment
 Generate one with `openssl rand -hex 32`. With this unset, the console is
 disabled **and enrollment is open to anyone who can reach the host**.
 
+Optional tuning relevant to payment sessions: `SPLITPAY_SESSION_SWEEP_MS`
+(default `5000`) sets how often expired 5-minute `ACTIVE` / 30-second
+`PROCESSING` clocks are swept and their receiving-account slots handed to the
+next queued session. Routes also sweep before answering, so a slow interval
+only delays promotions when nobody is calling the API.
+
 ---
 
 ## 2. Docker Compose (recommended)
@@ -195,6 +201,11 @@ the pre-upgrade backup: an older binary does not understand newer columns.
   you need an access trail.
 - **Rate limits:** `SPLITPAY_RATE_LIMIT` (default 240/min per IP) is applied to
   the API and console. Login attempts have their own 10-per-15-minutes limit.
+- **Sessions:** `SPLITPAY_SESSION_SWEEP_MS` (default 5000) is the background
+  sweep for the 5-minute/30-second payment-session clocks. A session left
+  `ACTIVE` or `PROCESSING` past its deadline is normal until the next sweep;
+  it is not a stuck process. A session still `INITIATED` is queued behind
+  another open session on the same receiving account, not lost.
 
 ---
 
@@ -209,6 +220,9 @@ the pre-upgrade backup: an older binary does not understand newer columns.
 | `NO_ACCOUNTS` when creating an order | Merchant has no receiving VPAs | Console → Accounts, or `PUT /api/v1/merchant/accounts` |
 | Reconcile: "Ambiguous — parts 1, 2, 3 all match" | Equal parts, no UTR | Include the UTR column in the statement, or claim parts first so UTRs exist |
 | Reconcile: `ORDER_CANCELLED` | Order was cancelled | Create a new order; cancelled money is never matched |
+| Reconcile: `TOO_MANY_ENTRIES` | More than 200 entries in one commit | Split the statement or post the CSV (up to 1000 rows) |
+| `SESSION_NOT_ACTIVE` when reporting paid | Another session holds that account's slot | Wait for the open session to close; the queued one is promoted automatically |
+| `SESSION_EXPIRED` when reporting paid | The 5-minute ACTIVE clock ran out | Open a new session for the part; an expired session is never revived |
 | Statement: "No amount column found" | Header not recognised | Use a header naming amount/credit/deposit, or paste `amount UTR` lines |
 | Webhooks never arrive | URL unset/HTTP, or receiver not 200 | Console → Webhooks, save the URL, check `last_error`, replay |
 | `SQLITE_BUSY` / locked DB | Two processes on one file | Run one instance per database |

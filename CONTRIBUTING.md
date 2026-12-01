@@ -101,12 +101,26 @@ introducing new ones:
 
 ## Testing your change
 
-The only committed automated test is
-`app/src/test/kotlin/com/splitpay/app/util/UpiResponseParserTest.kt`
+The native side has `app/src/test/kotlin/com/splitpay/app/util/UpiResponseParserTest.kt`
 (`./gradlew testDebugUnitTest`), which covers Kotlin-side UPI response
-parsing. There is **no committed suite for the web layer yet**, so please
-verify JS/UI changes manually before opening a PR, and consider adding
-tests under a `tests/` directory if you're touching logic-heavy code:
+parsing. The gateway under `server/` has a committed suite with no
+dependencies beyond Node 22.13+ — run it from `server/`:
+
+```bash
+cd server
+npm test              # unit + contract tests (node --test)
+npm run e2e           # live server, webhooks, payer page, reconciliation
+npm run e2e:browser   # app UI + console in headless Chrome over CDP
+npm run e2e:visual    # screenshots vs scripts/visual-baselines/*.png
+```
+
+The browser and visual scripts skip when no Chrome/Edge is installed; set
+`CHROME_PATH` to point at one. `npm run e2e:visual -- --update` accepts new
+baselines — review the generated PNGs, do not update them just to make a red
+check green. There is **no committed suite for the app's web layer outside
+these browser checks**, so still verify JS/UI changes in a browser before
+opening a PR, and consider adding tests under a `tests/` directory if you're
+touching logic-heavy code:
 
 - **Pure logic** (`upiqr.js`, `validator.js`, `split.js`'s math
   functions) has no DOM dependency and can be unit-tested by loading the

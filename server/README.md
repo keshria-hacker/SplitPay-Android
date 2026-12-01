@@ -15,11 +15,13 @@ MERCHANT (SplitPay Receive mode)            PAYER (SplitPay Pay mode)
    ▼                                           ▼
  ┌─────────────────────────── SplitPay Gateway ───────────────────────────┐
  │ merchants · receiving accounts · order + parts (server-owned plan)      │
+ │ payment sessions: one open slot per receiving account, 5 min / 30 s     │
  │ OBSERVED = an alert   ·   RECONCILED = matched a statement              │
  │ signed webhooks (HMAC-SHA256) · SSE state stream · SQLite WAL           │
  └─────────────────────────────────────────────────────────────────────────┘
    │ POST /orders/:id/reconcile                 │ POST /order/:token/claim
    └── statement entries ───────────────────────┘── part reports
+                                                │ GET /o/:token (payer page)
 ```
 
 ## Why a backend at all?
@@ -115,6 +117,7 @@ token, fetches the order, and uses the server's parts and account assignment.
 | `SPLITPAY_DB_FILE` | `data/splitpay_gateway.sqlite` | SQLite file (`:memory:` for tests) |
 | `SPLITPAY_ADMIN_TOKEN` | *(unset)* | Guards enrollment and signs you in to `/admin`. **Without it, enrollment is open and the console is disabled** — set it. |
 | `SPLITPAY_WEBHOOK_INTERVAL_MS` | `5000` | Outbox dispatch interval |
+| `SPLITPAY_SESSION_SWEEP_MS` | `5000` | How often expired sessions are closed and their slots reused |
 | `SPLITPAY_RATE_LIMIT` | `240` | Requests per minute per IP |
 
 ## API
@@ -147,6 +150,7 @@ Payer routes need only the order token from the QR.
 | `POST` | `/api/v1/sessions/:id/cancel` | merchant | Close as `CANCELLED`, free the slot |
 | `GET` | `/api/v1/order/:token` | payer | Public order view (same shape, no merchant id) |
 | `POST` | `/api/v1/order/:token/claim` | payer | Report a part paid: `{partNo, utr?, txnRef?, approvalRef?, via?}` (`evidenceLevel` 1) |
+| `GET` | `/o/:token` | payer | Server-rendered payer page: plan, claim form, receipt (`?format=json` for the same data) |
 | `GET` | `/healthz` | anyone | Liveness |
 
 Amounts are whole rupees (the app's plan model) and are returned both as
@@ -175,6 +179,37 @@ Each part also carries `evidenceLevel`: `0` nothing reported, `1` a payer claim,
 `txnRef` / `approvalRef` are the UPI app's own references — stored for the
 merchant, never treated as proof of settlement. An absent or malformed
 reference is ignored; a claim with no reference is still just a claim.
+
+### Payment sessions (the slot queue)
+
+Orders say *what* should be paid. Sessions are the narrower YouPI Phase 1
+model that says *which attempt is allowed to be in flight right now*: a
+receiving account holds at most one open session, and every other session for
+that account waits in `INITIATED`.
+
+```
+INITIATED ──slot free──▶ ACTIVE ──payer says paid──▶ PROCESSING
+    │                     │ 5 min                      │ 30 s
+    │                     ├──────────────▶ EXPIRED     ├──▶ FAILED
+    └──── cancel ─────────┴──────────────▶ CANCELLED   └── observed ──▶ OBSERVED_SUCCESS
+```
+
+- `ACTIVE` carries a **5-minute** deadline (`expiresAt`); `PROCESSING` carries a
+  **30-second** one (`processingExpiresAt`). Expiry closes the session, frees
+  the slot and promotes the oldest waiting session — promotion happens on the
+  next request and on a sweeper (`SPLITPAY_SESSION_SWEEP_MS`, default 5 s).
+- One session per part and one open session per account are schema invariants
+  (unique indexes), so a racing caller gets `409 SESSION_EXISTS` or waits in
+  the queue rather than corrupting a slot.
+- Status codes distinguish the cases: `SESSION_NOT_ACTIVE` (still queued),
+  `SESSION_EXPIRED` (the 5-minute clock ran out), `SESSION_CLOSED` (already
+  terminal). Reporting `paid` twice while `PROCESSING` is idempotent.
+- `OBSERVED_SUCCESS` means an alert confirmed the attempt. It is **not**
+  settlement: sessions never write to `parts`, and only statement
+  reconciliation can mark a part `RECONCILED`.
+- The Android app's connected-mode screens do not create sessions yet — they
+  still launch parts directly. The session routes are the gateway-side queue
+  that the console and API clients can use today.
 
 ## Webhooks
 
@@ -235,6 +270,19 @@ paste box stays at 200). The response
 shape is the same (`matched`, `ambiguous`, `unmatched`, plus `warnings`), and
 `dryRun: true` makes the identical decisions without writing — that is what the
 app and the console show before committing.
+
+## Payer page
+
+`GET /o/:token` (the token from the order QR) is the one page a payer sees. It
+is server-rendered, needs no JavaScript, and is self-contained: the plan with
+per-part amounts and accounts, a claim form (`partNo`, optional UTR), and —
+once a part is claimed — a receipt. It reads the same public order view as
+`/api/v1/order/:token`; append `?format=json` for the machine-readable form.
+
+Its CSP is `default-src 'none'; style-src 'self'`, so it has no scripts, no
+remote assets and no inline styles; the stylesheet is served by the gateway
+itself. Claims made there are ordinary payer claims (`evidenceLevel` 1) and
+therefore cannot settle an order.
 
 ## Admin console
 
@@ -309,31 +357,43 @@ npm test
 
 ### End-to-end checks
 
-`npm test` is the fast suite. Two slower scripts exercise the real thing:
+`npm test` is the fast suite. Three slower scripts exercise the real thing:
 
 ```bash
 npm run e2e           # boots src/index.js against a temp SQLite file with a local
                       # webhook receiver, then walks login → enroll → accounts →
                       # order → payer claim → merchant alert → SSE → statement
-                      # preview/commit → signed webhook + replay → CSV export, and
-                      # the cancelled-order / duplicate-UTR edges (22 checks).
+                      # preview/commit → signed webhook + replay → CSV export,
+                      # the cancelled-order / duplicate-UTR edges, and the payer
+                      # page (22 checks).
 npm run e2e:browser   # serves the WebView assets and drives them plus the console in
                       # headless Chrome over CDP, with no Playwright dependency. Skips
                       # when no Chrome/Edge is found; set CHROME_PATH to point at one
                       # (8 checks, including "no page errors").
+npm run e2e:visual    # screenshots the four main screens (pay plan, receive, console
+                      # orders, payer receipt) and compares them with the committed
+                      # PNGs in scripts/visual-baselines/; >2% changed pixels fails.
+                      # Add `-- --update` to accept new baselines. Baselines are
+                      # rendered on Windows, so the job is intentionally not in CI
+                      # until they are regenerated on Linux.
 ```
 
-Both exit non-zero on the first failed expectation and clean up their temp state.
+All three exit non-zero on the first failed expectation and clean up their temp
+state. The visual check needs a Chrome/Edge binary and `--update` when a
+baseline is missing or intentionally changed; a plain run writes-and-passes for
+a missing baseline, so review the diff before trusting a green result.
 
 Covers split planning (including whole-rupee and ₹1,999 invariants), enrollment
 and auth, order idempotency, order visibility, claim transitions, UTR reuse,
 ambiguous reconciliation, statement parsing (CSV/TSV aliases, quoted
-narration, ₹/commas, debits, warnings), dry-run vs commit, webhook
-signing/retry/deduplication, admin-console auth/CSRF/enrolment/import/export,
-backup snapshots, the `.env.example`/OpenAPI contracts (every documented route
-is called against the real app), and — by loading the app's real
-`upiqr.js`/`gateway.js` in a VM — the QR contract and the payer plan/claim
-behaviour.
+narration, ₹/commas, debits, warnings), the 1000-row statement limit and the
+200-entry reconcile cap, one-slot-per-account session promotion, both session
+clocks at their boundaries, the payer page and its claim flow, dry-run vs
+commit, webhook signing/retry/deduplication, admin-console
+auth/CSRF/enrolment/import/export, backup snapshots, the `.env.example`/OpenAPI
+contracts (every documented route is called against the real app), and — by
+loading the app's real `upiqr.js`/`gateway.js` in a VM — the QR contract and the
+payer plan/claim behaviour.
 
 ## Files
 
@@ -344,14 +404,16 @@ server/
 ├── src/db.js         SQLite schema, WAL, transactions
 ├── src/auth.js       API keys, tokens, HMAC helpers
 ├── src/orders.js     order lifecycle (create, claim, reconcile, cancel)
+├── src/sessions.js   payment sessions: slot queue + 5 min / 30 s clocks
 ├── src/statement-parser.js  CSV/TSV statement import
 ├── src/webhooks.js   durable outbox + signed delivery
 ├── src/admin.js      server-rendered console (login, sessions, CSRF)
+├── src/payer-page.js server-rendered payer page (/o/:token)
 ├── src/app.js        HTTP routes, auth, rate limit, SSE
 ├── src/index.js      bootstrap
-├── public/           console stylesheet + progressive-enhancement script
+├── public/           console + payer stylesheets, progressive-enhancement script
 ├── docs/             deployment + operations guide
-├── scripts/          backup, live and browser end-to-end checks
+├── scripts/          backup, live/browser/visual end-to-end checks + baselines
 ├── openapi.yaml      API contract (tested against the routes)
 ├── .env.example      every environment variable, documented
 ├── Dockerfile        Node 24 Alpine image, no install step

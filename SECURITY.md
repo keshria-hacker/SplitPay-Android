@@ -25,16 +25,20 @@ security processes.
 
 ## How SplitPay is built, and what that means for security
 
-**No backend, no accounts, and no payment-data network calls.** SplitPay does
-not talk to any SplitPay-operated server. The only outbound request is the
-explicit About → Update check to GitHub's public releases API; it does not
-include payment history, UPI IDs, amounts, or account data. All state — UPI history, saved
-amounts, theme, the merchant's saved accounts — lives in the WebView's
-`localStorage` on the device, namespaced under the `sp_` prefix
-(`app/src/main/assets/js/storage.js`). Nothing is uploaded anywhere by
+**No backend, no accounts, and no payment-data network calls by default.**
+SplitPay does not talk to any SplitPay-operated server. The only outbound
+request is the explicit About → Update check to GitHub's public releases API;
+it does not include payment history, UPI IDs, amounts, or account data. All
+state — UPI history, saved amounts, theme, the merchant's saved accounts —
+lives in the WebView's `localStorage` on the device, namespaced under the `sp_`
+prefix (`app/src/main/assets/js/storage.js`). Nothing is uploaded anywhere by
 this app. `AndroidManifest.xml` sets `android:allowBackup="false"`, and
 `network_security_config.xml` disables cleartext (plain HTTP) traffic
 everywhere.
+
+The one deliberate exception is opt-in **Connected mode** for merchants (see
+below): calls to a gateway the merchant hosts themselves, made only by native
+code over HTTPS. The offline pay/receive flow never depends on it.
 
 That "no payment-data network calls" property is enforced by what the bundled HTML/
 CSS/JS actually reference, **not** by `network_security_config.xml`
@@ -57,6 +61,16 @@ via `Intent.ACTION_VIEW` (`launchUpiIntent()` in
 `webview/IntentLauncher.kt`); the user's own UPI app then handles authentication
 and authorization. SplitPay never sees a UPI PIN, OTP, or bank
 credential — it can't, since it isn't a party to that step.
+
+**Payment links carry only the fields a UPI app needs.** Pay-mode links
+emit `pa`, `am` and (when a real name is known) `pn`, plus `tn` / `mc` /
+`mode` only when those are explicitly supplied. They never carry `cu`
+(INR is the UPI default) or `tr` — NPCI reserves the transaction
+reference field for registered merchant acquirers, and arbitrary values
+in `tr` make bank switches reject the payment after PIN entry, so
+SplitPay's ledger references (`LGR…`) stay on-device. The Receive-mode
+merchant QR is deliberately different: it has to work in any UPI app, so
+it keeps `cu=INR` and adds the `spx` account list (see below).
 
 **UPI IDs and amounts are validated twice, independently.**
 `app/src/main/assets/js/validator.js` validates in the WebView (fast
@@ -84,10 +98,11 @@ regardless of what a scanned QR or pasted string contains — e.g. a
 dropped, not parsed as an account, because every token in `spx` goes
 through the same validity check as `pa`. The only committed automated
 test is the Kotlin-side `UpiResponseParserTest.kt`; there is still no
-committed suite for the web layer (see CONTRIBUTING.md), and if you add
-one, `upiqr.js`'s parser is the highest-value place to start, since
-it is the one function that turns untrusted scanned/pasted text into
-data the rest of the app acts on.
+committed suite for the web layer (see CONTRIBUTING.md), The gateway's own test suite now loads `upiqr.js` and
+`gateway.js` in a VM to check the order-QR contract and the payer claim path;
+the web layer still has no general DOM test suite, and `upiqr.js`'s parser
+remains the highest-value place to start if you add one, since it turns
+untrusted scanned/pasted text into data the rest of the app acts on.
 
 **The JS ↔ Kotlin bridge is a fixed, narrow API, and dialog results are
 now correctly round-tripped.** `AndroidBridge.kt` exposes a specific set
@@ -113,6 +128,62 @@ the receipt-sharing path write only to the app's own `cache/share/` or
 `FileProvider` with `android:grantUriPermissions="true"` scoped to that
 one file — see `res/xml/file_paths.xml`, which deliberately does not
 expose a `.` (whole external storage) path.
+
+## Connected mode (optional gateway)
+
+Connected mode is the only feature that talks to a server, and only when a
+merchant configures it. Its security properties:
+
+- **The merchant key never enters the WebView.** `net/GatewayClient.kt` holds
+the key, injects it as the `X-Merchant-Key` header, and stores it encrypted
+with a non-exportable Android Keystore AES-GCM key (`util/SecretStore.kt`).
+The JS layer receives only `{url, merchantId, connected}`. If the Keystore
+refuses to generate/use the key, saving fails rather than falling back to
+plaintext storage.
+- **HTTPS only.** Both `gatewaySaveConfig()` and the request path reject any
+non-HTTPS URL (the stored value and the parsed `URL`), independently of the
+app-wide cleartext ban. Redirects are not followed.
+- **The WebView makes no cross-origin request.** All gateway HTTP happens in
+Kotlin on a background thread. The bundled page therefore needs no CORS
+policy, and a compromised page script still cannot read the key.
+- **Payer access is scoped by an unguessable order token.** The QR carries a
+  32-hex token that grants read + part-claim access to that one order. A claim
+  takes a part number and optional 12-digit UTR; it cannot change amounts,
+  accounts, or the order status beyond `OBSERVED`.
+- **The payer page is a hardened, script-free surface.** `GET /o/:token`
+  renders the plan, claim form and receipt on the server. It sends
+  `default-src 'none'; style-src 'self'` (no scripts, inline styles or remote
+  assets), refuses framing, and is cache-`no-store`. Its form posts the same
+  claim the JSON API accepts, so it inherits the alert-only rule below.
+- **Payment sessions are a slot queue, not a settlement signal.** A receiving
+  account holds one open session (`INITIATED` sessions wait), with a 5-minute
+  `ACTIVE` clock and a 30-second `PROCESSING` clock. `OBSERVED_SUCCESS` closes
+  a session on an alert but never writes to `parts`; only merchant-key
+  statement reconciliation can set `RECONCILED`. Session routes are
+  merchant-key-only, and session ids are opaque (`ses_` + UUID) — knowing one
+  grants nothing without the key.
+- **A report is not settlement.** `PENDING → OBSERVED` is set by payer taps or
+notification alerts. Only `POST /orders/:id/reconcile` (merchant key) can mark
+a part `RECONCILED`, and an ambiguous statement entry is refused rather than
+guessed. Webhook payloads carry `settlementState: NOT_RECONCILED` until then.
+- **Statement import is bounded and non-destructive.** The gateway accepts a
+  CSV/TSV (≤ 256 KB, ≤ 1000 credit rows) or entries (≤ 200, enforced with
+  `400 TOO_MANY_ENTRIES`), never silently drops an unreadable row, and a
+  `dryRun` preview writes nothing. A cancelled order can never be reconciled
+  back to life.
+- **The admin console is its own auth surface.** `/admin` exchanges
+`SPLITPAY_ADMIN_TOKEN` for an in-memory random session (12 h TTL, `HttpOnly`,
+`SameSite=Strict`, `Secure` on HTTPS). Every mutating form is CSRF-checked
+against that session; login is limited to 10 attempts per IP per 15 minutes;
+the console sends a strict CSP, refuses framing, is `noindex`, and is disabled
+entirely when no token is configured. Restarting the gateway signs everyone out.
+- **The gateway is merchant-hosted infrastructure.** Its own hardening
+(admin token on enrollment, key hashing, rate limits, 512 KB body cap, signed
+webhooks, SQLite WAL, one process per database) is documented in
+`server/README.md` and `server/docs/DEPLOYMENT.md`. Running it over plain HTTP,
+exposing enrollment, or trusting a payer's claim as proof of payment are
+operator mistakes, not things the app can fix for you. Its SQLite file is a
+financial record: back it up with `npm run backup` and protect the copies.
 
 ## Known limitations (not vulnerabilities, but worth knowing)
 

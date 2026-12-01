@@ -16,7 +16,7 @@
 > - Data formats (such as the multi-account merchant QR) may change between releases.
 > - Found a bug or have a suggestion? Please open an issue (or follow [SECURITY.md](SECURITY.md) for vulnerabilities).
 
-**SplitPay is free and open source.** No ads, no tracking, no backend, no account.
+**SplitPay is free and open source.** No ads, no tracking, no account — and no backend unless the merchant deliberately connects a self-hosted one (see [Connected mode](#connected-mode-optional)).
 
 
 
@@ -69,6 +69,8 @@
 
 ## 📱 What the App Does
 
+For a deeper walkthrough of the payment flow, the internals and the hard limits, see **[APP.md](APP.md)**.
+
 **Pay mode** (default):
 - **Scan or enter** any UPI ID / QR code (live camera, photo, or gallery) — including a SplitPay merchant QR (see Receive mode below)
 - **Auto-splits** large amounts into ≤ ₹1,999 parts (equal or randomized, no two random parts share an amount)
@@ -88,10 +90,20 @@
 - A SplitPay payer scanning it sees every account and can spread their split across them, with a balanced default assignment and per-part manual override.
 - The merchant's business name and account list are saved on-device so the QR doesn't need regenerating each time.
 
+#### Connected mode (optional)
+- A merchant who hosts [`server/`](server/README.md) connects it in **Receive → Connected mode** (gateway URL, merchant ID, API key). The key is encrypted with the Android Keystore and the WebView never sees it.
+- **Create order QR** asks the gateway for a real order: it splits the amount into ≤ ₹1,999 parts, assigns them across the merchant's accounts, and returns one QR carrying a short order token.
+- A payer using SplitPay loads that exact plan — parts and accounts are read-only, because those are the transactions the merchant will reconcile. Other UPI apps still just pay the primary account.
+- Reporting a part (payer tap, or a bank alert picked up by the on-device listener) marks it **Reported — alert only**. **Reconciled** is a separate step: the merchant uploads the bank's CSV/TSV export (header aliases, ₹ and commas, debits skipped, unreadable rows reported) or pastes `amount UTR` lines, previews which parts will match, then commits. Ambiguous rows name their candidate parts and are never guessed.
+- **Receive → Orders** lists recent orders with today's **Claimed / Reported / Reconciled** totals, and each order shows its parts, UTRs and statement import.
+- The gateway's server-rendered console at `/admin` covers enrollment, accounts, orders, statement preview/commit, webhook deliveries with replay, and a CSV export — no terminal. The order QR also carries a payer page (`/o/<token>`) with the parts, a claim form and a receipt, for a payer who does not have SplitPay installed. It ships with a Dockerfile, compose file, OpenAPI contract and a backup script; see [`server/docs/DEPLOYMENT.md`](server/docs/DEPLOYMENT.md).
+- The gateway keeps a **payment-session slot queue** per receiving account (YouPI Phase 1): one attempt in flight at a time, with a 5-minute window while the payer is in their UPI app and a 30-second window after they report payment. A slot is freed by an observation, failure, cancellation or expiry, and the next queued part is promoted. Session status is still an alert — only statement reconciliation settles a part.
+- The gateway also signs webhooks to the merchant's own system and exposes an SSE state stream. It never holds money and never claims settlement by itself.
+
 **Dashboard** (top-bar button):
 - **Pay history** — one record per finished run (complete, partial or failed) with per-part status, the account each part went to, and the estimated MDR saved
 - **Repeat** — rebuilds a fresh payment from any past record (payee, amount, note)
-- **Receive history** — a log of the merchant QRs generated on this device. It records that a QR was *created*, not that anyone paid it: there is no backend
+- **Receive history** — a log of the merchant QRs generated on this device. It records that a QR was *created*, not that anyone paid it (offline QRs have no backend behind them — only connected-mode orders do)
 - **Search, share, clear** — filter either list by name/UPI ID/note/amount, share it as a plain-text summary, or delete a single record with **Undo**
 
 **Settings** (top-bar button):
@@ -122,7 +134,7 @@
 |-------|-----------|-----|
 | Language | **Kotlin** (JVM 17) | Native Android, single-activity design |
 | UI Shell | **WebView + WebViewAssetLoader** | UI ships as a local web app served from `https://appassets.androidplatform.net` (secure origin: camera, clipboard APIs work) |
-| UI (web) | Vanilla **HTML/CSS/JS**, zero frameworks, 18 small modules | No build step for the UI — see [Code Map](#-code-map) for the breakdown |
+| UI (web) | Vanilla **HTML/CSS/JS**, zero frameworks, 19 small modules | No build step for the UI — see [Code Map](#-code-map) for the breakdown |
 | QR decode | **jsQR 1.4.0** (bundled locally, attribution intact) | Offline scanning, no CDN dependency |
 | QR generate | **qrcode.min.js** (bundled locally) | Payment QR fallback + merchant Receive-mode QR — vendored from [qrcodejs](https://github.com/davidshimjs/qrcodejs) (MIT), attribution header intact |
 | Native dialogs | **Material Components** theme + custom XML popups (`dialog/AppDialog.kt`) | Brand-consistent, DayNight aware |
@@ -130,7 +142,9 @@
 | Min SDK | **24** (Android 7.0) | Covers the large majority of Indian devices |
 | Target SDK | **36** (Android 16) | Required for Play Store submissions/updates since Google's Aug 31, 2026 target-API deadline; `compileSdk` is pinned to 37, the max AGP 9.4.x supports |
 
-**No network backend.** Payment data is never uploaded. The app only makes an outbound request when you explicitly check for updates in About; UPI deep links go through the Android intent system, not HTTP. All history/preferences/merchant-account data lives in the WebView's `localStorage`, on-device only. (Fonts are self-hosted under `assets/fonts/` for exactly this reason — see Recent Changes.)
+**No network backend by default.** Payment data is never uploaded. The app only makes an outbound request when you explicitly check for updates in About; UPI deep links go through the Android intent system, not HTTP. All history/preferences/merchant-account data lives in the WebView's `localStorage`, on-device only. (Fonts are self-hosted under `assets/fonts/` for exactly this reason — see Recent Changes.)
+
+The single exception is opt-in **Connected mode**: a merchant can point the app at a gateway they host themselves ([`server/`](server/README.md)) to create shared split orders and reconcile them against a bank statement. That connection is off by default, needs an `https://` URL plus the merchant's own key (kept encrypted in the Android Keystore, never in the WebView), and never carries payer money or credentials. Pay mode is unchanged.
 
 ### GitHub
 
@@ -204,9 +218,12 @@ app/src/main/
 │   │   ├── AppEvent.kt                 # Sealed events the bridge dispatches into Kotlin
 │   │   └── SplitPart.kt                # Typed representation of one installment
 │   ├── bridge/AndroidBridge.kt         # JS→Kotlin: clipboard, share, UPI, prefs, popups
+│   ├── net/
+│   │   └── GatewayClient.kt            # Optional gateway: HTTPS calls, key from Keystore
 │   ├── util/
 │   │   ├── Extensions.kt               # isValidUpi(), callJs(), toast helpers, AndroidStringEncoder
-│   │   ├── PreferenceManager.kt        # SharedPreferences wrapper (theme, turbo default)
+│   │   ├── PreferenceManager.kt        # SharedPreferences wrapper (theme, turbo default, gateway URL)
+│   │   ├── SecretStore.kt              # Android Keystore AES-GCM storage for the merchant key
 │   │   └── UpiLinkBuilder.kt           # Validated upi://pay link construction (native side)
 │   └── webview/
 │       ├── SplitPayWebViewClient.kt    # URL routing (incl. upi:// interception), renderer crash recovery
@@ -216,23 +233,21 @@ app/src/main/
 │   ├── index.html                      # markup shell (screens + modals)
 │   ├── css/styles.css                  # pen & paper theme (light + dark) + animations
 │   ├── fonts/                          # self-hosted Zilla Slab + Space Mono (OFL) — see OFL-LICENSE.txt
-│   └── js/
-│       ├── state.js, statemachine.js   # shared app state (S) + the FSM screen-flow guard
-│       ├── validator.js                # UPI ID / amount validation (single source of truth in JS)
-│       ├── upiqr.js                    # UPI QR payload build + parse, incl. the multi-account format
-│       ├── storage.js                  # localStorage wrapper: history, prefs, merchant profile
-│       ├── screens.js, nav.js          # Pay-flow transitions, modals + dialog focus/Escape/Tab handling
-│       ├── split.js                    # split math + plan screen + account assignment
-│       ├── runner.js                   # auto/manual execution + receipt screen
-│       ├── merchant.js                 # Receive-mode UI: accounts, QR generation, sharing
-│       ├── dashboard.js                # history dashboard: pay/receive, repeat, share, search, undo
-│       ├── settings.js                 # default-UPI-app picker + clear-all-data
-│       ├── about.js                    # About modal, MDR calculator, in-app update check
-│       ├── camera.js                   # QR scanning (camera + gallery upload)
-│       ├── dom.js, events.js, utils.js # small shared helpers (incl. esc() for safe innerHTML)
-│       ├── bridge.js                   # swaps in native (Android) behaviour when available
-│       ├── jsQR.min.js                 # third-party QR *decoder*, attribution intact
-│       └── qrcode.min.js               # third-party QR *encoder*, attribution intact
+│   └── js/                             # 19 app modules, grouped as in APP.md
+│       ├── screens.js, split.js, runner.js, camera.js, merchant.js,
+│       │   gateway.js, dashboard.js, settings.js, about.js
+│       │     # screen controllers: Pay steps 1–3, split math + account assignment,
+│       │     #   Auto/Manual runner + receipt, camera/gallery scanning, Receive QR,
+│       │     #   optional connected-mode orders/claims, pay/receive history,
+│       │     #   UPI-app preferences, About/MDR/update
+│       ├── events.js, state.js, statemachine.js, dom.js, validator.js,
+│       │   utils.js, nav.js
+│       │     # core: EventBus/EV, app state + limits + MDR, FSM screen guard,
+│       │     #   DOM helpers, UPI/amount/plan validation, toast/esc/refs, navigation
+│       ├── storage.js, upiqr.js         # data: localStorage wrapper; UPI QR build/parse (+ spx)
+│       ├── bridge.js                    # native adapter: bridge wrappers + native callbacks
+│       ├── jsQR.min.js                  # third-party QR *decoder*, attribution intact
+│       └── qrcode.min.js                # third-party QR *encoder*, attribution intact
 └── res/
     ├── layout/activity_main.xml, dialog_custom.xml   # ViewBinding-backed layouts
     ├── drawable/dialog_btn_*.xml        # popup button drawables
@@ -249,13 +264,14 @@ app/src/main/
 | `AndroidBridge.shareText(t)` | native share sheet (receipts) |
 | `AndroidBridge.shareImage(base64Png, name)` | native share sheet for a PNG (merchant QR poster) — writes to `cache/share/` and hands it out via `FileProvider` |
 | `AndroidBridge.hasUpiApp()` | is any UPI app installed? |
+| `AndroidBridge.payWithUpi(link, attemptId)` | validates `pa`, launches through `UpiLauncher` (explicit package when set) and awaits the result |
 | `AndroidBridge.setThemePref(t)` / `getThemePref()` | sync theme choice to `SharedPreferences` |
 | `AndroidBridge.setTurboPref(b)` / `getTurboPref()` | sync Turbo default to `SharedPreferences` |
 | `AndroidBridge.showPopup(t,m,btn,icon)` | 1-button native popup |
 | `AndroidBridge.showConfirmDialog(...)` / `showInputDialog(...)` | confirm/input popups; results dispatch to `onAppDialogResult(id, val)` |
 | `window.appConfirm(...)` / `appPrompt(...)` | Promise wrappers for the above (web fallback: `confirm`/`prompt`) |
 
-Two more bridge methods exist — `openUpiPayment(...)` and `openUpiLink(url)` (the latter explicitly commented `// Legacy` in the Kotlin source) — but the current UI doesn't call either: the actual payment launch goes through a plain `<a href="upi://...">` link, intercepted by `SplitPayWebViewClient.shouldOverrideUrlLoading` and handed to `launchUpiIntent()` directly, without crossing the JS bridge at all. Similarly, `requestCameraPermission()` exists on the bridge but isn't currently called from JS — camera permission is instead requested automatically via `getUserMedia()`, which `SplitPayWebChromeClient.onPermissionRequest` intercepts natively. Worth knowing before assuming a bridge method is on the live path.
+Two more bridge methods exist — `openUpiPayment(...)` and `openUpiLink(url)` (the latter explicitly commented `// Legacy` in the Kotlin source) — but the current UI doesn't call either. The runner's `mkLink()` output is either handed to `payWithUpi(link, attemptId)` (Manual mode and Turbo chaining) or navigated as a plain `<a href="upi://...">`, which `SplitPayWebViewClient.shouldOverrideUrlLoading` intercepts; both routes end in `UpiLauncher`, so the explicit-package, awaited-result behavior is the same. Similarly, `requestCameraPermission()` exists on the bridge but isn't currently called from JS — camera permission is instead requested automatically via `getUserMedia()`, which `SplitPayWebChromeClient.onPermissionRequest` intercepts natively. Worth knowing before assuming a bridge method is on the live path.
 
 ---
 
@@ -293,6 +309,20 @@ upi://pay?pa=<primary UPI ID>&pn=<name>&cu=INR&spx=<acct2>~<acct3>~…
 - The list is capped at **12 accounts** (`MAX_MERCHANT_UPIS` in `state.js`) and de-duplicated case-insensitively (UPI IDs aren't case-sensitive) in both `upiqr.js` (build/parse) and `merchant.js` (the accounts editor), so no code path can produce or accept more than 12.
 - All of this lives in one module, `upiqr.js`, so there's a single place that turns untrusted scanned/pasted text into data the rest of the app trusts.
 
+### Payment link parameters (Pay mode)
+
+Pay-mode links are built by the web runner (`mkLink()` in `runner.js`) and by `UpiLinkBuilder.kt` for the native bridge entry point; both follow the same canonical shape as YOUPI's `buildUpiUri()`:
+
+```
+upi://pay?pa=<VPA>&pn=<name>&am=<amount>[&tn=<note>][&mc=<MCC>][&mode=<02|04>]
+```
+
+- `pa`, `am` and — when a real name is known — `pn` are always present. `tn`, `mc` and `mode` appear only when explicitly supplied; `mode` is never copied from a scanned QR, because changing the amount invalidates the QR's signature.
+- `cu` is omitted: INR is the UPI default under NPCI spec v1.1 §4.
+- `tr` is never emitted. NPCI reserves the transaction reference for registered merchant acquirers, and an arbitrary `tr` makes bank switches reject the payment after UPI PIN entry. SplitPay's ledger references (`LGR…`) stay on-device.
+
+The Receive-mode QR above is different — it is meant to be scanned by any UPI app, so it keeps `cu=INR` and adds the `spx` account list.
+
 ### Account assignment (splitting across a merchant's accounts)
 
 When the payee has more than one account, `split.js`'s `defaultAssign()` places the largest parts first, each onto whichever account has received the least so far — a greedy balance that keeps per-account totals close without needing to search for an optimal partition. Equal-amount splits fall into a plain round-robin as a side effect of that rule; random splits stay balanced because the placement, not the amounts, is what's balanced. Any part's account can be overridden by hand afterward; changing the part *count* resets overrides back to the balanced default, since a manual pick for "part 3 of 5" has no obvious meaning once there are 4 parts.
@@ -307,7 +337,7 @@ Downscaled 480px frame → `getImageData` → jsQR (`dontInvert` for speed) → 
 
 Full detail — including the merchant QR's trust properties, exactly what's re-validated natively vs. in the WebView, and known limitations — now lives in **[SECURITY.md](SECURITY.md)**, so it can be kept accurate without drifting out of sync with this README. In short:
 
-- **No backend, no analytics, no tracking, no account.** History, preferences, and a merchant's saved accounts live in the WebView's `localStorage` on-device (namespaced `sp_*`) — nothing is uploaded anywhere. (Earlier drafts of this README said state lives in JS memory only with nothing persisted; that no longer describes the code as written, and possibly never did — `Storage` in `storage.js` explicitly persists to `localStorage`.)
+- **No backend by default, no analytics, no tracking, no account.** History, preferences, and a merchant's saved accounts live in the WebView's `localStorage` on-device (namespaced `sp_*`) — nothing is uploaded anywhere unless a merchant explicitly enables Connected mode, which only talks to the gateway URL they configured. The merchant key is stored via the Android Keystore, not `localStorage`. (Earlier drafts of this README said state lives in JS memory only with nothing persisted; that no longer describes the code as written, and possibly never did — `Storage` in `storage.js` explicitly persists to `localStorage`.)
 - **UPI IDs are validated twice, independently** — once in the WebView (`validator.js`) for fast feedback, and again natively (`String.isValidUpi()` in `util/Extensions.kt`) before anything is launched, so the JS layer is never the only thing standing between untrusted input and an intent.
 - **XSS-hardened rendering:** any text that could have come from a scanned QR or pasted string (payee name, UPI IDs) is passed through `esc()` before touching `innerHTML`.
 - **Transport:** `cleartextTrafficPermitted="false"` globally; the WebView only ever loads bundled assets over a virtual HTTPS origin; mixed content blocked.
@@ -371,7 +401,7 @@ python3 -m http.server 8000
 Contributions are welcome! Full guidance — project conventions, what to test before opening a PR, and the safety invariants reviewers check for — now lives in **[CONTRIBUTING.md](CONTRIBUTING.md)**. The short version:
 
 - **No new dependencies** without discussion; the UI stays vanilla HTML/CSS/JS with no build step.
-- **Zero network access** stays zero — UPI goes through Android intents only, never HTTP.
+- **Zero network access** stays zero by default — UPI goes through Android intents only, never HTTP. Connected mode is the one deliberate, opt-in exception; it is native-only, HTTPS-only, and must not leak into the offline flow.
 - Every user-controlled string (QR scans, pasted text) must be escaped before touching `innerHTML` — see `esc()` in `utils.js`.
 - Split math and the merchant QR format are safety-critical: read `split.js` and `upiqr.js` (and [CONTRIBUTING.md](CONTRIBUTING.md)'s notes on both) before changing either.
 
@@ -400,9 +430,9 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Min Android | 7.0 (API 24) |
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
-| UI assets | `index.html` + `css/styles.css` + 18 JS modules (see [Code Map](#-code-map)) + bundled jsQR/qrcodejs |
+| UI assets | `index.html` + `css/styles.css` + 19 JS modules (see [Code Map](#-code-map)) + bundled jsQR/qrcodejs |
 | Permissions | CAMERA, VIBRATE |
-| Data stored | UPI history, pay & receive history, preferences, and merchant accounts — on-device only, in the WebView's `localStorage`; nothing is transmitted anywhere |
+| Data stored | UPI history, pay & receive history, preferences, and merchant accounts — on-device in the WebView's `localStorage`. Connected mode additionally keeps the gateway URL + merchant id in `SharedPreferences` and the API key encrypted in the Android Keystore; order data goes only to the gateway the merchant configured |
 | License | MIT — see note at the top of this README about the `LICENSE` file |
 
 ---
