@@ -114,6 +114,10 @@ jobs:
   visual:
     name: Visual regression (4 screens)
     runs-on: ubuntu-latest
+    # Both jobs boot headless Chrome. On a two-core runner a second browser
+    # starting at the same time made the browser job's launch probe time out,
+    # so run them one after the other.
+    needs: browser
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -411,9 +411,9 @@ try {
   });
 
   console.log(`\n${checks.filter(c => c.ok).length}/${checks.length} browser checks passed.`);
-} catch {
+} catch (err) {
   exitCode = 1;
-  console.log(`\nStopped after ${checks.filter(c => c.ok).length} passing check(s).`);
+  console.log(`\nStopped after ${checks.filter(c => c.ok).length} passing check(s): ${err.message}`);
   if (pageErrors.length) console.log('\n--- page errors ---\n' + pageErrors.join('\n'));
   if (gatewayLogs.length) console.log('\n--- gateway log ---\n' + gatewayLogs.join('').trim());
 } finally {
