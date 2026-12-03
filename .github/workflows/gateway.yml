@@ -16,6 +16,11 @@ on:
       - 'app/src/main/assets/**'
       - '.github/workflows/gateway.yml'
   workflow_dispatch:
+    inputs:
+      update_baselines:
+        description: Regenerate the Linux visual baselines and upload them as an artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -105,3 +110,58 @@ jobs:
             echo "::error::browser suite skipped instead of running"
             exit 1
           fi
+
+  visual:
+    name: Visual regression (4 screens)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Confirm a Chrome binary exists
+        run: |
+          for candidate in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$candidate" ]; then
+              echo "CHROME_PATH=$candidate" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          if [ -z "$CHROME_PATH" ]; then
+            echo "::error::no Chrome/Chromium found; the visual check would silently SKIP"
+            exit 1
+          fi
+          echo "Using $CHROME_PATH"
+          "$CHROME_PATH" --version
+      # Baselines are pixel comparisons, so they are rendered here rather than
+      # on a developer's desktop: a Windows or macOS render differs in font
+      # hinting. Dispatch the workflow with update_baselines to recreate them.
+      - name: Rewrite the baselines
+        if: inputs.update_baselines
+        run: npm run e2e:visual -- --update
+      - name: Compare the four screens
+        # A missing baseline is a failure, so this job cannot pass untouched.
+        if: ${{ !inputs.update_baselines }}
+        run: |
+          set -o pipefail
+          npm run e2e:visual | tee /tmp/visual-e2e.log
+          if grep -q '^SKIP:' /tmp/visual-e2e.log; then
+            echo "::error::visual check skipped instead of running"
+            exit 1
+          fi
+      - name: Upload the new baselines
+        if: inputs.update_baselines
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: server/scripts/visual-baselines/*.png
+          if-no-files-found: error
+      - name: Upload the failing renders
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diffs
+          path: |
+            server/scripts/visual-baselines/*.actual.png
+            server/scripts/visual-baselines/*.diff.png
+          if-no-files-found: ignore

@@ -8,8 +8,11 @@
  *   cd server && npm run e2e:visual            # compare
  *   cd server && npm run e2e:visual -- --update  # accept new baselines
  *
- * The first run (or a run with no baseline for a screen) writes the baseline
- * and reports it, so the check never fails merely for being new. Screens are
+ * A screen with no baseline fails the run rather than writing one, so a
+ * renamed screen or a missing file cannot pass silently. Regenerate them on
+ * the same platform that verifies them — the committed baselines are rendered
+ * by the Ubuntu runner in .github/workflows/gateway.yml, using its
+ * "Gateway → Run workflow → update_baselines" dispatch input. Screens are
  * frozen (no animation, no transitions, no caret) before capture so a rerun
  * is byte-stable on the same machine.
  */
@@ -449,10 +452,17 @@ async function capture(name, viewport, setup) {
     mkdirSync(BASELINES, { recursive: true });
     const file = join(BASELINES, `${name}.png`);
 
-    if (UPDATE || !existsSync(file)) {
+    if (UPDATE) {
       writeFileSync(file, png);
-      results.push({ name, ok: true, note: UPDATE ? 'baseline updated' : 'baseline written' });
-      console.log(`• ${name} — ${UPDATE ? 'baseline updated' : 'baseline written'}`);
+      results.push({ name, ok: true, note: 'baseline updated' });
+      console.log(`• ${name} — baseline updated`);
+      return;
+    }
+
+    if (!existsSync(file)) {
+      results.push({ name, ok: false, note: 'baseline missing' });
+      exitCode = 1;
+      console.log(`✖ ${name} — no baseline; run with -- --update to create it`);
       return;
     }
 
@@ -554,7 +564,7 @@ try {
 
   const passed = results.filter(r => r.ok).length;
   console.log(`\n${passed}/${results.length} screens matched.`);
-  if (exitCode) console.log('Baselines: scripts/visual-baselines/ (rerun with -- --update to accept).');
+  if (exitCode) console.log('Baselines: scripts/visual-baselines/ (rerun with -- --update to accept, on the same platform).');
 } catch (err) {
   exitCode = 1;
   console.log(`\nStopped: ${err.message}`);

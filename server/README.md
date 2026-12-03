@@ -373,15 +373,23 @@ npm run e2e:browser   # serves the WebView assets and drives them plus the conso
 npm run e2e:visual    # screenshots the four main screens (pay plan, receive, console
                       # orders, payer receipt) and compares them with the committed
                       # PNGs in scripts/visual-baselines/; >2% changed pixels fails.
-                      # Add `-- --update` to accept new baselines. Baselines are
-                      # rendered on Windows, so the job is intentionally not in CI
-                      # until they are regenerated on Linux.
+                      # Add `-- --update` to accept new baselines.
 ```
 
 All three exit non-zero on the first failed expectation and clean up their temp
-state. The visual check needs a Chrome/Edge binary and `--update` when a
-baseline is missing or intentionally changed; a plain run writes-and-passes for
-a missing baseline, so review the diff before trusting a green result.
+state. The visual check needs a Chrome/Edge binary, a committed baseline for
+every screen (`--update` writes one) and `--update` when a screen changed on
+purpose. A screen with no baseline fails instead of silently writing one; a
+plain run also fails when the pixels moved, and leaves
+`<screen>.actual.png` / `<screen>.diff.png` next to the baseline.
+
+Baselines are pixel comparisons, so they belong to the machine that renders
+them. The committed PNGs come from the Ubuntu runner: on GitHub, **Gateway →
+Run workflow → `update_baselines: true`** regenerates all four and uploads them
+as the `visual-baselines` artifact, which is then committed. Regenerate them
+when the CI Chrome version or the UI changes on purpose; on a different OS
+(Windows, macOS) a local run will report differences, so use the CI run as the
+reference.
 
 Covers split planning (including whole-rupee and ₹1,999 invariants), enrollment
 and auth, order idempotency, order visibility, claim transitions, UTR reuse,
