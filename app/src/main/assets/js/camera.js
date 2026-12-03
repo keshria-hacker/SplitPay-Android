@@ -179,6 +179,18 @@ function handleScan(data) {
 
     if (intent === 'merchant') { merchantImportScan(r); return; }
 
+    // Connected-mode merchant order: the gateway owns the part plan, so a
+    // local split would be a different set of transactions. Load it (or
+    // refuse) instead of silently falling back to local math.
+    if (r.orderToken) {
+      if (typeof Gateway === 'undefined' || !Gateway.isConnected()) {
+        toast('This is a SplitPay merchant order. Connect a gateway to load its plan.', true);
+        return;
+      }
+      Gateway.attachToPayFlow(r.orderToken, r);
+      return;
+    }
+
     setValue('iupi', r.pa);
     if (r.pn) setValue('iname', r.pn.slice(0, 50));
     if (r.am && parseFloat(r.am) > 0) { setValue('iamt', r.am); syncChips(); }

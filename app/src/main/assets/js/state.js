@@ -33,6 +33,7 @@ const S = {
   refs:        [],    // reference IDs per part
   assign:      [],    // payee index per part (multi-account merchants)
   assignManual: false, // true once the user hand-picks an account for a part
+  order:       null,  // connected-mode merchant order {id, token, status, parts}
 
   // ── Execution ─────────────────────────────────────────────────
   mode:      'auto',
@@ -41,6 +42,8 @@ const S = {
   running:   false,
   awaiting:  false,   // waiting for user to return from UPI app
   activeAttemptId: '', // unique id for the currently launched UPI attempt
+  evidence:    [],    // per-part UPI return evidence {txnRef, approvalRef, status, at}
+  resumeLock:  false, // true while the plan belongs to a restored run
 
   // ── Confirmation ──────────────────────────────────────────────
   confirmFor:   'auto',     // 'auto' | 'manual'
@@ -86,9 +89,9 @@ function resetState() {
   Object.assign(S, {
     total: 0, upi: '', name: '', note: '', payees: [], upiParams: {},
     splits: [], splitMode: 'equal', customParts: null, refs: [],
-    assign: [], assignManual: false,
+    assign: [], assignManual: false, order: null,
     mode: 'auto', turbo: true, cur: 0, running: false, awaiting: false,
-    activeAttemptId: '',
+    activeAttemptId: '', evidence: [], resumeLock: false,
     confirmFor: 'auto', cdTimer: null, mPendingIdx: -1,
     paid: [], failed: [], paymentStatus: [],
   });

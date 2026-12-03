@@ -19,21 +19,40 @@
  *              sent to its own assigned account.
  */
 function mkLink(amt, part, ref) {
-  const params = new URLSearchParams({
-    pa: payeeFor(part - 1),
-    pn: S.name || 'Merchant',
-    am: amt.toFixed(2),
-    cu: 'INR',
-    tn: (S.note || 'Ledger') + ' P' + part + '/' + S.splits.length,
-    tr: ref,
-  });
-  // Preserve merchant metadata from a scanned QR. Paytm and some PSPs use
-  // these fields to determine whether an intent payment is allowed for the
-  // receiving VPA. The split amount remains authoritative.
-  Object.entries(S.upiParams || {}).forEach(([key, value]) => {
-    if (!params.has(key) && value) params.set(key, value);
-  });
-  return 'upi://pay?' + params;
+  const payee = payeeFor(part - 1);
+  const params = new URLSearchParams();
+  params.set('pa', payee);
+
+  // Payee name: if provided, use it; otherwise use the handle from the UPI ID.
+  // Never default to 'Merchant' as it triggers bank anti-spoofing flags for personal VPAs.
+  const cleanName = (S.name && S.name.trim()) ? S.name.trim() : (payee.split('@')[0] || '');
+  if (cleanName) {
+    params.set('pn', cleanName.slice(0, 50));
+  }
+
+  // Exact 2-decimal amount. 'cu' is omitted: INR is the UPI default, and the
+  // canonical link shape (UpiLinkBuilder.kt) leaves it out too.
+  params.set('am', amt.toFixed(2));
+
+  // Transaction note: strictly alphanumeric + spaces to avoid bank switch parser rejection
+  const baseNote = (S.note && S.note.trim()) ? S.note.trim().replace(/[^a-zA-Z0-9 ]/g, ' ').trim() : '';
+  const partSuffix = S.splits.length > 1 ? ('Part ' + part + ' of ' + S.splits.length) : '';
+  const finalNote = [baseNote, partSuffix].filter(Boolean).join(' ') || ('Part ' + part);
+  params.set('tn', finalNote.slice(0, 50));
+
+  // NOTE: 'tr' (Transaction Reference) is deliberately NOT added to the upi:// link.
+  // NPCI reserves 'tr' strictly for registered merchant acquirers. Passing an arbitrary
+  // reference (like LGR...) causes NPCI and bank switches to reject the payment after UPI PIN entry.
+  // S.refs is preserved inside SplitPay for local receipts and auditing.
+
+  // Only preserve merchant category code (mc) if present from scanned QR.
+  // NEVER copy dynamic parameters ('sign', 'mode', 'orgid', 'tid', 'tr') from a scanned QR,
+  // because modifying the original QR amount invalidates the cryptographic signature.
+  if (S.upiParams && S.upiParams.mc && /^\d{4}$/.test(S.upiParams.mc)) {
+    params.set('mc', S.upiParams.mc);
+  }
+
+  return 'upi://pay?' + params.toString();
 }
 
 /**
@@ -90,6 +109,17 @@ function refreshPayBtnLabel() {
 function startPay() {
   const r = Validator.splitPlan(S.splits, S.total, S.splitMode);
   if (!r.ok) { toast(r.msg, true); return; }
+
+  // Connected-mode order: never run a plan that has drifted from the
+  // merchant's server-side parts — those are the transactions they will
+  // be reconciling against a bank statement.
+  if (S.order && Array.isArray(S.order.parts)) {
+    const expected = S.order.parts.map(p => Math.round(p.amountPaise / 100)).join(',');
+    if (expected !== S.splits.join(',')) {
+      toast('This merchant order changed — scan its QR again', true);
+      return;
+    }
+  }
   if (!FSM.can(S.mode === 'auto' ? FSM.ST.AUTO : FSM.ST.MANUAL)) {
     toast('Sequence already running', true); return;
   }
@@ -105,6 +135,9 @@ function startPay() {
   S.failed   = S.splits.map(() => false);
   S.paymentStatus = S.splits.map(() => 'pending');
   S.refs     = S.splits.map((_, i) => makeRef(i + 1));
+  S.evidence = S.splits.map(() => null);   // fresh run, fresh evidence
+  S.resumeLock = false;                    // a new run owns its plan
+  persistRun();                            // survives a force-stop (WS-3)
 
   EventBus.emit(EV.PAY_START, {
     total: S.total, parts: S.splits.length, mode: S.mode,
@@ -128,6 +161,254 @@ function startPay() {
     buildManualList();
     setText('mr-count', '0/' + S.splits.length);
   }
+}
+
+// ─── RUN PERSISTENCE (WS-3) ───────────────────────────────────────
+//
+// One unfinished run is kept in localStorage. The record is a snapshot of
+// the plan plus each part's outcome and evidence — never a secret. It is
+// written on every transition and cleared when the run ends or is cancelled.
+
+/** A saved run older than this is treated as abandoned. */
+const RUN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Snapshot the current run for storage. */
+function runRecord() {
+  const prev = Storage.pendingRun;
+  return {
+    version: 1,
+    id: (prev && prev.id) || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    ts: (prev && prev.ts) || Date.now(),
+    updatedAt: Date.now(),
+    orderId: S.order && S.order.id ? S.order.id : '',
+    orderToken: S.order && S.order.token ? S.order.token : '',
+    upi: S.upi, name: S.name, note: S.note,
+    total: S.total,
+    splits: S.splits.slice(),
+    assign: S.assign.slice(),
+    payees: S.payees.slice(),
+    refs: S.refs.slice(),
+    splitMode: S.splitMode,
+    mode: S.mode,
+    parts: S.splits.map((amt, i) => ({
+      amount: amt,
+      status: S.paid[i] ? 'paid' : S.failed[i] ? 'failed' : 'pending',
+      to: S.payees.length > 1 ? payeeFor(i) : null,
+      txnRef: (S.evidence[i] && S.evidence[i].txnRef) || null,
+      approvalRef: (S.evidence[i] && S.evidence[i].approvalRef) || null,
+      at: (S.evidence[i] && S.evidence[i].at) || null,
+    })),
+  };
+}
+
+/** Write the current run. No-op when no sequence is running. */
+function persistRun() {
+  if (!S.running || !S.splits.length) return;
+  try { Storage.pendingRun = runRecord(); } catch (_) { /* quota / private mode */ }
+}
+
+function clearPersistedRun() {
+  try { Storage.clearPendingRun(); } catch (_) {}
+}
+
+/** Shape, age and at-least-one-open-part check. */
+function runIsResumable(rec) {
+  if (!rec || rec.version !== 1) return false;
+  if (!Number.isInteger(rec.total) || rec.total <= 0 || rec.total > AMT_MAX) return false;
+  if (!Array.isArray(rec.splits) || !rec.splits.length) return false;
+  if (!rec.splits.every(a => Number.isInteger(a) && a >= 1 && a <= MAX_PART)) return false;
+  if (rec.splits.reduce((a, v) => a + v, 0) !== rec.total) return false;
+  if (!Array.isArray(rec.parts) || rec.parts.length !== rec.splits.length) return false;
+  if (!rec.parts.some(p => p && p.status !== 'paid' && p.status !== 'failed')) return false;
+  const age = Date.now() - Number(rec.updatedAt || rec.ts || 0);
+  return Number.isFinite(age) && age >= 0 && age < RUN_MAX_AGE_MS;
+}
+
+/** Index of the first part that is neither paid nor failed. */
+function firstOpenPart(rec) {
+  return rec.parts.findIndex(p => !p || (p.status !== 'paid' && p.status !== 'failed'));
+}
+
+function _runPaidCount(rec) {
+  return rec.parts.filter(p => p && p.status === 'paid').length;
+}
+
+function _runAge(rec) {
+  const mins = Math.max(0, Math.round(
+    (Date.now() - Number(rec.updatedAt || rec.ts || Date.now())) / 60000));
+  if (mins < 1)  return 'just now';
+  if (mins < 60) return mins + ' min ago';
+  return Math.round(mins / 60) + ' h ago';
+}
+
+function _showResumeBanner(rec) {
+  const el = $('resume-banner');
+  if (!el) return;
+  setText('resume-sub', _runPaidCount(rec) + ' of ' + rec.parts.length +
+    ' parts already marked paid · ₹' + rec.total.toLocaleString('en-IN') +
+    ' · saved ' + _runAge(rec));
+  el.style.display = '';
+}
+
+function _hideResumeBanner() {
+  const el = $('resume-banner');
+  if (el) el.style.display = 'none';
+}
+
+/**
+ * Restore a saved plan into the normal screens and show the banner. The
+ * sequence is NOT started: the payer chooses Resume or Discard.
+ */
+function restoreRunPlan(rec) {
+  resetState();
+  S.total      = rec.total;
+  S.upi        = String(rec.upi || '');
+  S.name       = String(rec.name || '');
+  S.note       = String(rec.note || '');
+  S.payees     = Array.isArray(rec.payees) && rec.payees.length ? rec.payees.slice() : [S.upi];
+  S.splits     = rec.splits.slice();
+  S.assign     = Array.isArray(rec.assign) && rec.assign.length === S.splits.length
+    ? rec.assign.slice() : [];
+  S.assignManual = S.assign.length === S.splits.length;
+  S.refs       = Array.isArray(rec.refs) && rec.refs.length === S.splits.length
+    ? rec.refs.slice() : S.splits.map((_, i) => makeRef(i + 1));
+  S.splitMode  = rec.splitMode === 'random' ? 'random' : 'equal';
+  S.customParts = S.splits.length;
+  S.mode       = rec.mode === 'manual' ? 'manual' : 'auto';
+  S.resumeLock = true;
+  syncAssign();
+
+  // A connected-mode order keeps its lock and token; the parts are rebuilt
+  // from the saved amounts so startPay()'s drift check still applies.
+  if (rec.orderId && rec.orderToken) {
+    S.order = {
+      id: rec.orderId,
+      token: rec.orderToken,
+      status: 'CREATED',
+      merchantName: S.name,
+      parts: S.splits.map((amt, i) => ({
+        partNo: i + 1,
+        amountPaise: amt * 100,
+        accountVpa: payeeFor(i),
+        status: 'PENDING',
+      })),
+    };
+  }
+
+  // Make the payee / amount / plan screens agree with the restored plan.
+  setValue('iupi', S.upi);
+  setValue('iname', S.name);
+  setValue('iamt', String(S.total));
+  setValue('inote', S.note);
+  const tc = $('turbo-chk');
+  if (tc) tc.checked = Storage.turboDefault;
+  upiTab('type');
+  renderPayeeNote();
+  pickMode(S.mode);
+  toggleClass('st-eq',  'on', S.splitMode === 'equal');
+  toggleClass('st-rnd', 'on', S.splitMode === 'random');
+  toggleVis('reshuffle-btn', S.splitMode === 'random');
+  setText('sc-val', String(S.customParts));
+  renderPreview();
+  _showResumeBanner(rec);
+
+  if (FSM.state === FSM.ST.PAYEE)  FSM.go(FSM.ST.AMOUNT);
+  if (FSM.state === FSM.ST.AMOUNT) FSM.go(FSM.ST.PLAN);
+  goTo(FSM.screen);
+}
+
+/** Called once at boot from index.html. */
+function bootPendingRun() {
+  let rec = null;
+  try { rec = Storage.pendingRun; } catch (_) { return false; }
+  if (!rec) return false;
+  if (!runIsResumable(rec)) { clearPersistedRun(); return false; }
+  restoreRunPlan(rec);
+  return true;
+}
+
+/** Paint saved outcomes onto the manual ledger rows. */
+function _restoreManualRows() {
+  S.splits.forEach((_, i) => {
+    const item = $('mi' + i);
+    if (!item) return;
+    item.className = 'mi';
+    if (S.paid[i]) {
+      item.classList.add('ok');
+      setHtml('mn' + i, '<svg class="icn icn-sm" style="display:inline-block;"><use href="#ic-check"></use></svg>');
+    } else if (S.failed[i]) {
+      item.classList.add('fail');
+      setHtml('mn' + i, '<svg class="icn icn-sm" style="display:inline-block;"><use href="#ic-x"></use></svg>');
+    }
+  });
+  const idx = S.cur;
+  const ni  = $('mi' + idx);
+  if (ni) {
+    ni.classList.add('cur');
+    ni.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  setHtml('mia' + idx, _mActions(idx, mkLink(S.splits[idx], idx + 1, S.refs[idx])));
+}
+
+/**
+ * Resume from the banner. Restores outcomes and opens the runner at the
+ * first open part. It NEVER launches a UPI app: the payer taps Pay.
+ */
+function resumeRun() {
+  let rec = null;
+  try { rec = Storage.pendingRun; } catch (_) {}
+  if (!rec || !runIsResumable(rec)) {
+    _hideResumeBanner();
+    toast('That saved run is no longer available', true);
+    reset();
+    return;
+  }
+  haptic('medium');
+  _hideResumeBanner();
+
+  const idx = firstOpenPart(rec);
+  S.paid          = rec.parts.map(p => !!(p && p.status === 'paid'));
+  S.failed        = rec.parts.map(p => !!(p && p.status === 'failed'));
+  S.paymentStatus = rec.parts.map(p =>
+    p && p.status === 'paid' ? 'confirmed' : p && p.status === 'failed' ? 'failed' : 'pending');
+  S.evidence = rec.parts.map(p => (p && (p.txnRef || p.approvalRef))
+    ? { txnRef: p.txnRef || '', approvalRef: p.approvalRef || '', status: 'SUCCESS', at: p.at || rec.ts }
+    : null);
+  S.cur = idx;
+  S.running = true;
+  S.awaiting = false;
+  S.activeAttemptId = '';
+  S.mPendingIdx = -1;
+
+  // Only parts the old session never reported may be claimed now.
+  if (S.order && typeof Gateway !== 'undefined' && Gateway.seedReported) {
+    Gateway.seedReported(S.order, S.paid.map((ok, i) => (ok ? i + 1 : 0)).filter(Boolean));
+  }
+  persistRun();
+
+  if (S.mode === 'manual') {
+    FSM.go(FSM.ST.MANUAL);
+    buildDots('m-dots');
+    buildManualList();
+    _restoreManualRows();
+    setText('mr-count', S.paid.filter(Boolean).length + '/' + S.splits.length);
+  } else {
+    FSM.go(FSM.ST.AUTO);
+    buildDots('a-dots');
+    refreshPayBtnLabel();
+    runPart(idx);          // populates the screen; does not open a UPI app
+  }
+  toast('Resumed at part ' + (idx + 1) + ' of ' + S.splits.length);
+}
+
+/** Throw the saved run away and start over. */
+function discardRun() {
+  haptic('light');
+  clearPersistedRun();
+  S.resumeLock = false;
+  _hideResumeBanner();
+  reset();
+  toast('Saved run discarded');
 }
 
 // ─── DOT PROGRESS ─────────────────────────────────────────────────
@@ -379,10 +660,17 @@ function doAutoConfirm(ok) {
   S.paymentStatus[i] = ok ? 'confirmed' : 'failed';
   S.paid[i]   = ok;
   S.failed[i] = !ok;
+  persistRun();
 
   EventBus.emit(EV.PAY_PART_DONE, { idx: i, amount: S.splits[i], success: ok });
   if (window.AndroidBridge?.onPartResult) {
     try { AndroidBridge.onPartResult(i, S.splits[i], ok); } catch (_) {}
+  }
+
+  // Connected-mode orders: tell the gateway this part was paid. The
+  // gateway records an OBSERVED alert, never settlement.
+  if (ok && typeof Gateway !== 'undefined') {
+    Gateway.reportPart(i + 1, Gateway.utrFor(i + 1), S.evidence[i]);
   }
 
   if (!ok) {
@@ -497,9 +785,14 @@ function doManualConfirm(ok) {
   S.paid[i]   = ok;
   S.failed[i] = !ok;
   S.paymentStatus[i] = ok ? 'confirmed' : 'failed';
+  persistRun();
   haptic(ok ? 'medium' : 'error');
 
   EventBus.emit(EV.PAY_PART_DONE, { idx: i, amount: S.splits[i], success: ok });
+
+  if (ok && typeof Gateway !== 'undefined') {
+    Gateway.reportPart(i + 1, Gateway.utrFor(i + 1), S.evidence[i]);
+  }
 
   const item   = $('mi' + i);
   const numEl  = $('mn' + i);
@@ -539,6 +832,7 @@ async function skipCur() {
     : confirm('Skip part ' + (S.cur + 1) + '?');
   if (!ok) return;
   S.failed[S.cur] = true; S.awaiting = false;
+  persistRun();
   clearInterval(S.cdTimer);
   const n = S.cur + 1;
   if (n >= S.splits.length) finish();
@@ -551,6 +845,8 @@ async function cancelAll() {
     : confirm('Cancel entire sequence?');
   if (!ok) return;
   S.running = false; S.awaiting = false; S.activeAttemptId = '';
+  S.resumeLock = false;
+  clearPersistedRun();
   clearInterval(S.cdTimer);
   EventBus.emit(EV.PAY_CANCEL);
   FSM.go(FSM.ST.PLAN);
@@ -585,6 +881,8 @@ function calcMdrSavings(total) {
 function finish() {
   haptic('heavy');
   S.running = false; S.awaiting = false;
+  S.resumeLock = false;
+  clearPersistedRun();
   clearInterval(S.cdTimer);
 
   const pn = S.paid.filter(Boolean).length;
@@ -631,6 +929,9 @@ function finish() {
       amount: amt,
       status: S.paid[i] ? 'paid' : S.failed[i] ? 'failed' : 'pending',
       to: S.payees.length > 1 ? payeeFor(i) : null,
+      // Whatever the UPI app returned, kept locally as evidence.
+      txnRef: (S.evidence[i] && S.evidence[i].txnRef) || null,
+      approvalRef: (S.evidence[i] && S.evidence[i].approvalRef) || null,
     })),
   });
 
@@ -644,6 +945,7 @@ function finish() {
   const buildReceipt = () => {
     setHtml('d-receipt',
       `<div class="receipt-row"><span class="label">Payee</span><span class="val">${esc(S.name || S.upi)}</span></div>
+       ${S.order ? `<div class="receipt-row"><span class="label">Merchant order</span><span class="val">${esc(S.order.id)}</span></div>` : ''}
        <div class="receipt-row"><span class="label">Total</span><span class="val">₹${S.total.toLocaleString('en-IN')}</span></div>
        ${S.splits.map((a, i) =>
          `<div class="receipt-row"><span class="label">Part ${i + 1}${S.payees.length > 1
@@ -664,6 +966,7 @@ function buildReceiptText() {
   const pn = S.paid.filter(Boolean).length;
   return `SplitPay Ledger\n───────────────\n` +
     `Payee: ${S.name || S.upi}\n` +
+    (S.order ? `Merchant order: ${S.order.id}\n` : '') +
     (S.payees.length > 1 ? `Accounts: ${S.payees.length}\n` : `UPI: ${S.upi}\n`) +
     `Total: ₹${S.total.toLocaleString('en-IN')}\n` +
     `Parts: ${pn}/${S.splits.length}\n` +

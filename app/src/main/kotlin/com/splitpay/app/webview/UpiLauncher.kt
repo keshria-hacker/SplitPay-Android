@@ -49,30 +49,50 @@ object UpiLauncher {
      * Open a `upi://pay?...` link the documented way.
      */
     fun launch(activity: Activity, upiUrl: String, attemptId: String = "") {
-        val uri = Uri.parse(upiUrl)
+        activity.runOnUiThread {
+            val uri = Uri.parse(upiUrl)
 
-        // ── Route 1: explicit launch to the user's preferred UPI app ──
-        val preferred = UpiAppCatalog.resolvePreferred(activity)
-        if (preferred != null) {
-            val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
-                setPackage(preferred.packageName)
+            // ── Route 1: explicit launch to the user's preferred UPI app ──
+            val preferred = UpiAppCatalog.resolvePreferred(activity)
+            if (preferred != null) {
+                val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage(preferred.packageName)
+                }
+                if (tryStart(activity, explicit, attemptId)) return@runOnUiThread
             }
-            if (tryStart(activity, explicit, attemptId)) return
-            // Preferred app exists but refused the intent → fall through
-            // to the chooser rather than dead-ending the user.
-        }
 
-        // ── Route 2: chooser — works with ANY UPI app ever installed ──
-        // Keep this in the caller's task. UPI payment apps are launched
-        // through startActivityForResult(), so NEW_TASK would break the
-        // activity-result contract on some Android versions and UPI apps.
-        val chooser = Intent(Intent.ACTION_VIEW, uri)
-        if (!tryStart(activity, chooser, attemptId)) {
-            showAppDialog(activity) {
-                setTitle(activity.getString(R.string.no_upi_app_title))
-                setMessage(activity.getString(R.string.no_upi_app_message))
-                setIcon("upi")
-                setPositiveText(activity.getString(R.string.ok))
+            // ── Route 2: explicit app selection if multiple installed ──
+            val installed = UpiAppCatalog.installedApps(activity)
+            if (installed.size == 1) {
+                val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage(installed[0].packageName)
+                }
+                if (tryStart(activity, explicit, attemptId)) return@runOnUiThread
+            } else if (installed.size > 1) {
+                val appNames = installed.map { it.displayName }.toTypedArray()
+                androidx.appcompat.app.AlertDialog.Builder(activity)
+                    .setTitle(activity.getString(R.string.choose_upi_app))
+                    .setItems(appNames) { _, which ->
+                        val chosen = installed[which]
+                        val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
+                            setPackage(chosen.packageName)
+                        }
+                        tryStart(activity, explicit, attemptId)
+                    }
+                    .setNegativeButton(activity.getString(R.string.cancel), null)
+                    .show()
+                return@runOnUiThread
+            }
+
+            // ── Route 3: fallback system chooser if no catalog app found ──
+            val chooser = Intent(Intent.ACTION_VIEW, uri)
+            if (!tryStart(activity, chooser, attemptId)) {
+                showAppDialog(activity) {
+                    setTitle(activity.getString(R.string.no_upi_app_title))
+                    setMessage(activity.getString(R.string.no_upi_app_message))
+                    setIcon("upi")
+                    setPositiveText(activity.getString(R.string.ok))
+                }
             }
         }
     }

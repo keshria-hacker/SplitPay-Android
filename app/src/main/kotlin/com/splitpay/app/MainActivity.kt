@@ -113,27 +113,26 @@ class MainActivity : AppCompatActivity() {
      * every UPI launch now goes through this ActivityResultLauncher and
      * the response is forwarded to JS via onUpiResult():
      *   0 = success, 1 = failure, 2 = cancelled/no response, 3 = no app
-     */
-    internal val upiPaymentLauncher = registerForActivityResult(
+     */    internal val upiPaymentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
-        val response = data?.getStringExtra("response")
-        val parsed = UpiResponseParser.parse(response)
-        val status = parsed.status
+        val parsed = UpiResponseParser.parseIntent(data)
+        val rawResponse = data?.getStringExtra("response") ?: data?.data?.query ?: ""
+        val status = parsed.status ?: if (result.resultCode == Activity.RESULT_OK) "SUCCESS" else null
         val jsStatus = when (status) {
-            "SUCCESS" -> UpiLauncher.RESULT_SUCCESS
-            "FAILURE" -> UpiLauncher.RESULT_FAILED
-            else      -> UpiLauncher.RESULT_CANCELLED
+            "SUCCESS", "SUBMITTED" -> UpiLauncher.RESULT_SUCCESS
+            "FAILURE", "FAILED"    -> UpiLauncher.RESULT_FAILED
+            else                   -> UpiLauncher.RESULT_CANCELLED
         }
         val details = JSONObject().apply {
             put("status", status ?: "")
-            put("txnId", parsed.transactionId)
-            put("approvalRef", parsed.approvalReference)
-            put("message", parsed.message)
+            put("txnId", parsed.transactionId ?: "")
+            put("approvalRef", parsed.approvalReference ?: "")
+            put("message", parsed.message ?: "")
         }.toString()
         binding.webView.callJs(
-            "onUpiResult", jsStatus, response ?: "", pendingUpiAttemptId, details
+            "onUpiResult", jsStatus, rawResponse, pendingUpiAttemptId, details
         )
         pendingUpiAttemptId = ""
     }
@@ -159,6 +158,21 @@ class MainActivity : AppCompatActivity() {
         setupAssetLoader()
         setupWebView()
         setupBackHandler()
+        setupPaymentObserver()
+    }
+
+    private fun setupPaymentObserver() {
+        com.splitpay.app.service.PaymentNotificationHub.onCreditReceived = { credit ->
+            runOnUiThread {
+                binding.webView.callJs(
+                    "onPaymentReceived",
+                    credit.amount,
+                    credit.utr,
+                    credit.sender,
+                    credit.packageName
+                )
+            }
+        }
     }
 
     /**
@@ -193,6 +207,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         exitDialog?.runCatching { dismiss() }
         exitDialog = null
+        com.splitpay.app.service.PaymentNotificationHub.onCreditReceived = null
         binding.webView.destroySafely()
         super.onDestroy()
     }
@@ -249,6 +264,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         addJavascriptInterface(AndroidBridge(this@MainActivity), "AndroidBridge")
+        // Opt-in gateway client. Kept as its own JS interface so the merchant
+        // API key is handled by native code only — see net/GatewayClient.kt.
+        addJavascriptInterface(com.splitpay.app.net.GatewayClient(this@MainActivity), "SplitPayGateway")
         webViewClient  = SplitPayWebViewClient(this@MainActivity)
         webChromeClient = SplitPayWebChromeClient(this@MainActivity)
 

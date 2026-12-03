@@ -283,19 +283,67 @@ function merchantGenerate() {
     </div>`).join(''));
 
   _mGo('m2');
+  checkNotificationAccess();
   haptic('heavy');
+}
+
+let _observedCredits = [];
+
+function checkNotificationAccess() {
+  const banner = $('m-notif-banner');
+  if (!banner) return;
+  if (window.AndroidBridge && window.AndroidBridge.isNotificationAccessGranted) {
+    const granted = AndroidBridge.isNotificationAccessGranted();
+    if (granted) {
+      banner.innerHTML = '<span style="color:var(--ok);font-weight:bold;">● Auto-Verify Active:</span> Monitoring incoming bank alerts on this device';
+    } else {
+      banner.innerHTML = '⚡ <strong>Enable Auto-Verify:</strong> Auto-detect customer payments in real-time. <button class="btn btn-sm btn-pri" style="margin-left:8px;padding:4px 10px;font-size:0.75rem;" onclick="AndroidBridge.openNotificationAccessSettings()">Enable</button>';
+    }
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+function onMerchantPaymentObserved(amount, utr, sender) {
+  _observedCredits.unshift({
+    amount: amount,
+    utr: utr,
+    sender: sender,
+    ts: Date.now()
+  });
+
+  const liveCard = $('mq-live-card');
+  const liveCount = $('mq-live-count');
+  const liveList = $('mq-live-list');
+
+  if (liveCard && liveCount && liveList) {
+    liveCard.style.display = 'block';
+    liveCount.textContent = _observedCredits.length;
+    liveList.innerHTML = _observedCredits.slice(0, 5).map(c => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;background:var(--bg);border-radius:6px;border:1px solid var(--bdr);">
+        <div>
+          <div style="font-weight:700;color:var(--ok);">+ ₹${Number(c.amount).toLocaleString('en-IN')}</div>
+          <div style="font-size:0.75rem;color:var(--ink-mute, #666);">${c.utr ? 'UTR: ' + esc(c.utr) : 'Bank Alert'}${c.sender ? ' · ' + esc(c.sender) : ''}</div>
+        </div>
+        <div style="font-size:0.75rem;color:var(--ink-mute, #666);">${new Date(c.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
+      </div>
+    `).join('');
+  }
 }
 
 function _mGo(screen) {
   _mScreen = screen;
   goTo(screen);
+  // The merchant home carries today's money; refresh it (cached for a minute
+  // inside gwLoadHomeTotals) without blocking the screen change.
+  if (screen === 'm1' && typeof gwLoadHomeTotals === 'function') gwLoadHomeTotals();
 }
 
 function merchantEdit() { haptic('light'); _mGo('m1'); }
 
 /** Hardware-back handler (called from onAppBack in runner.js). */
 function merchantBack() {
-  if (_appMode === 'receive' && _mScreen === 'm2') { merchantEdit(); return true; }
+  if (_appMode === 'receive' && (_mScreen === 'm2' || _mScreen === 'm3' || _mScreen === 'm4')) { merchantEdit(); return true; }
   return false;
 }
 

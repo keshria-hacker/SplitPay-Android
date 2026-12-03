@@ -15,7 +15,7 @@ function goTo(n) {
   const nStr   = String(n);
   // 'm1' / 'm2' are the Receive-mode (merchant) screens; the step bar is
   // hidden there, the numbers only drive the slide direction.
-  const stepNum = { '1': 1, '2': 2, '3': 3, '4a': 4, '4b': 4, '5': 5, 'm1': 1, 'm2': 2 }[nStr] || +n;
+  const stepNum = { '1': 1, '2': 2, '3': 3, '4a': 4, '4b': 4, '5': 5, 'm1': 1, 'm2': 2, 'm3': 3, 'm4': 4 }[nStr] || +n;
   const fwd     = stepNum >= _lastStep;
   _lastStep     = stepNum;
 

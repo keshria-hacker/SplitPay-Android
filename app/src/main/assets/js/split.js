@@ -148,6 +148,24 @@ function randomSplit(total, n) {
 
 function payeeCount() { return Math.max(1, S.payees.length); }
 
+/**
+ * A connected-mode merchant order fixes both the amounts and the account
+ * for every part. Editing them locally would produce transactions the
+ * merchant never sees reported, so the plan screen becomes read-only.
+ */
+function planLocked() {
+  return !!S.resumeLock || !!(S.order && S.order.id) ||
+    (typeof Gateway !== 'undefined' && Gateway.isPlanLocked && Gateway.isPlanLocked());
+}
+
+function _refuseLockedPlan() {
+  if (!planLocked()) return false;
+  toast(S.order && S.order.id
+    ? 'This merchant order fixes the plan — parts cannot be edited'
+    : 'This plan belongs to an unfinished run — resume or discard it first', true);
+  return true;
+}
+
 /** Pure: part index → account index, balanced by amount. */
 function defaultAssign(splits, n) {
   const totals = new Array(n).fill(0);
@@ -192,6 +210,7 @@ function accountTotals() {
 
 /** <select> onchange — user hand-picks the account for one part. */
 function setPartPayee(i, v) {
+  if (_refuseLockedPlan()) { renderPreview(); return; }
   const k = parseInt(v, 10);
   if (!(k >= 0 && k < payeeCount())) return;
   haptic('light');
@@ -202,6 +221,7 @@ function setPartPayee(i, v) {
 
 /** "One part per account" shortcut. */
 function spreadParts() {
+  if (_refuseLockedPlan()) return;
   haptic('medium');
   const want = clampPartsForMode(S.total, S.payees.length, S.splitMode);
   S.customParts = want;
@@ -218,6 +238,7 @@ function spreadParts() {
 
 /** ± button on the part counter. */
 function adjParts(d) {
+  if (_refuseLockedPlan()) return;
   haptic('light');
   const min = getMin(S.total);
   let   max = getMaxParts(S.total);
@@ -239,6 +260,7 @@ function adjParts(d) {
 
 /** Equal / Random toggle. */
 function setSplitMode(m) {
+  if (_refuseLockedPlan()) return;
   haptic('light');
   S.splitMode   = m;
   S.customParts = clampPartsForMode(S.total, S.customParts || getMin(S.total), m);
@@ -254,6 +276,7 @@ function setSplitMode(m) {
 
 /** Re-roll the random plan without changing part count. */
 function reshuffle() {
+  if (_refuseLockedPlan()) return;
   haptic('medium');
   S.customParts = clampPartsForMode(S.total, S.customParts || getMin(S.total), 'random');
   S.splits      = randomSplit(S.total, S.customParts);
@@ -268,6 +291,7 @@ function reshuffle() {
  */
 function renderPreview() {
   syncAssign();          // synchronous: runner reads S.assign straight after
+  if (typeof Gateway !== 'undefined' && Gateway._renderOrderLock) Gateway._renderOrderLock();
   // Multi-account chrome is toggled synchronously (not inside the rAF below) so a
   // previous merchant's account card / pickers never flash on a new plan screen.
   const box0 = document.getElementById('split-preview');
@@ -276,11 +300,12 @@ function renderPreview() {
   requestAnimationFrame(() => {
     const max   = Math.max(...S.splits);
     const multi = S.payees.length > 1;
+    const locked = planLocked();
     const html  = S.splits.map((a, i) => `
       <div class="spi">
         <div class="spi-n">${i + 1}</div>
         <div class="spi-amt">
-          <input type="tel" inputmode="numeric" value="${a}"
+          <input type="tel" inputmode="numeric" value="${a}"${locked ? ' disabled' : ''}
                  onchange="editPart(${i},this.value)"
                  style="border-color:${(a > MAX_PART || a < 1) ? 'var(--err)' : 'var(--bdr)'}">
         </div>
@@ -290,7 +315,7 @@ function renderPreview() {
         ${multi ? `
         <label class="spi-acct">
           <span class="spi-to" aria-hidden="true">→</span>
-          <select onchange="setPartPayee(${i},this.value)" aria-label="Account for part ${i + 1}">
+          <select onchange="setPartPayee(${i},this.value)" aria-label="Account for part ${i + 1}"${locked ? ' disabled' : ''}>
             ${S.payees.map((u, k) =>
               `<option value="${k}"${S.assign[i] === k ? ' selected' : ''}>${k + 1}. ${esc(u)}</option>`
             ).join('')}
@@ -348,6 +373,7 @@ function renderAcctSummary() {
  */
 function editPart(idx, raw) {
   if (!(idx >= 0 && idx < S.splits.length)) return;
+  if (_refuseLockedPlan()) { renderPreview(); return; }
   // Clamp the edited value into the valid [₹1, ₹1,999] band up front.
   const v = Math.min(MAX_PART, Math.max(1, parseInt(raw, 10) || 0));
   S.splits[idx] = v;

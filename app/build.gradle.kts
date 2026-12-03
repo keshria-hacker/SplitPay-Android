@@ -23,20 +23,19 @@ android {
         // an already-installed build; versionName is the human-facing version
         // and must be kept in step with the two chips in index.html's About
         // screen (they are hardcoded) and with the release tag on GitHub.
-        versionCode   = 2
+        versionCode   = 3
         versionName   = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // FIX: Limit to the ABIs that cover >99 % of real devices.
-        // x86 / x86_64 are emulator-only; Play's AAB delivery handles per-device
-        // splits automatically, so this also shrinks locally-built debug APKs.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
+        // Pure Kotlin/Java bytecode - compatible with all device architectures (ARM, ARM64, x86, x86_64)
     }
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
         // ── Release signing ──────────────────────────────────────────────────
         // REQUIRED before Play Store upload. Uncomment and supply values.
         // Best practice: read credentials from environment variables — NEVER

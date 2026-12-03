@@ -85,6 +85,11 @@ const Storage = (() => {
 
   const _recvHistKey = 'recv_hist';
 
+  // ─── Unfinished run  {version, id, ts, parts[], ...}  ──────────────
+  // Exactly one is kept: a second run cannot start while one is saved.
+
+  const _runKey = 'run';
+
   // ─── Public API ───────────────────────────────────────────────────
 
   return {
@@ -187,9 +192,27 @@ const Storage = (() => {
 
     clearAll() {
       [_themeKey, _turboKey, _modeKey, _histKey, _amtKey, _countKey, _merchantKey,
-       _payHistKey, _recvHistKey]
+       _payHistKey, _recvHistKey, _runKey]
         .forEach(_del);
     },
+
+    // ── Unfinished run (WS-3) ─────────────────────────────────────
+
+    /**
+     * The one saved, interrupted run — or null. Only the shape the writer
+     * owns is validated here; runner.js decides whether it is resumable.
+     */
+    get pendingRun() {
+      const raw = _get(_runKey, null);
+      if (!raw || typeof raw !== 'object' || raw.version !== 1) return null;
+      return raw;
+    },
+    set pendingRun(rec) {
+      if (!rec) _del(_runKey);
+      else       _set(_runKey, rec);
+    },
+
+    clearPendingRun() { _del(_runKey); },
 
     // ── Pay history (Dashboard → Pay tab) ───────────────────────────
 

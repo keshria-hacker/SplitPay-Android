@@ -65,6 +65,29 @@ class PreferenceManager private constructor(private val prefs: SharedPreferences
 
     fun incrementPaymentCount() { paymentCount++ }
 
+    // ─── SplitPay Gateway (optional connected mode) ────────────────
+
+    /** Gateway base URL (https only), e.g. "https://pay.example.com". */
+    var gatewayUrl: String
+        get() = prefs.getString(KEY_GATEWAY_URL, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_GATEWAY_URL, value.trim().trimEnd('/')) }
+
+    /** Merchant id returned at enrollment (`spk_<id>_…`). */
+    var gatewayMerchantId: String
+        get() = prefs.getString(KEY_GATEWAY_MERCHANT, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_GATEWAY_MERCHANT, value.trim()) }
+
+    /** True when a URL, merchant id and Keystore-encrypted key are all present. */
+    val hasGatewayConfig: Boolean
+        get() = gatewayUrl.isNotBlank() && gatewayMerchantId.isNotBlank()
+
+    fun clearGateway() {
+        prefs.edit {
+            remove(KEY_GATEWAY_URL)
+            remove(KEY_GATEWAY_MERCHANT)
+        }
+    }
+
     // ─── Onboarding ───────────────────────────────────────────────
 
     var hasSeenOnboarding: Boolean
@@ -90,6 +113,8 @@ class PreferenceManager private constructor(private val prefs: SharedPreferences
         private const val KEY_SPLIT_MODE = "split_mode"
         private const val KEY_PAY_COUNT = "pay_count"
         private const val KEY_ONBOARDED = "onboarded"
+        private const val KEY_GATEWAY_URL = "gateway_url"
+        private const val KEY_GATEWAY_MERCHANT = "gateway_merchant_id"
 
         @Volatile private var _instance: PreferenceManager? = null
 

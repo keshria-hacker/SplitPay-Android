@@ -190,7 +190,10 @@ class AndroidBridge(private val activity: MainActivity) {
      * @param note   Transaction note
      * @param part   1-based part index (0 = not a split payment)
      * @param total  Total parts (0 = not a split payment)
-     * @param ref    Ledger reference
+     * @param ref    Ledger reference — kept on the JS interface for callers,
+     *               but never written into the upi:// link (NPCI reserves
+     *               `tr` for registered merchant acquirers; local refs stay
+     *               in SplitPay receipts).
      */
     @JavascriptInterface
     fun openUpiPayment(
@@ -212,7 +215,6 @@ class AndroidBridge(private val activity: MainActivity) {
                 .payee(upiId, name)
                 .amount(amt)
                 .note(note, part, total)
-                .ref(ref)
                 .build()
 
             if (link != null) {
@@ -287,6 +289,24 @@ class AndroidBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun getPreferredUpiAppName(): String =
         UpiAppCatalog.resolvePreferred(activity)?.displayName.orEmpty()
+
+    /** Check if notification listener permission is granted for auto-verification */
+    @JavascriptInterface
+    fun isNotificationAccessGranted(): Boolean {
+        return com.splitpay.app.service.PaymentNotificationHub.isAccessGranted(activity)
+    }
+
+    /** Open Android Notification Access settings page */
+    @JavascriptInterface
+    fun openNotificationAccessSettings() {
+        activity.runOnUiThread {
+            try {
+                activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (e: Exception) {
+                activity.showShortToast(activity.getString(com.splitpay.app.R.string.could_not_open_link))
+            }
+        }
+    }
 
     /**
      * Legacy: open a raw upi:// URL built by the web layer.

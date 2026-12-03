@@ -21,6 +21,16 @@
    SplitPay reads pa + spx → the full account list (max 12), then
    spreads the split parts across those accounts.
 
+   ── Connected-mode order QR ──────────────────────────────────────
+   A merchant order created by a SplitPay Gateway carries one more
+   tweaked parameter:
+
+     …&spl=<32 hex order token>
+
+   Ordinary UPI apps ignore `spl` and pay `pa`. SplitPay reads the token
+   and asks the gateway for the merchant's fixed part plan. The token is
+   opaque and only grants access to that one order.
+
    No DOM access in this file, so it can be unit-tested in Node.
    ═══════════════════════════════════════════════════════════════════ */
 
@@ -146,6 +156,7 @@ const UpiQr = (() => {
             if (value) params[key] = value.slice(0, 200);
           }
         }
+        const splRaw = q.spl != null ? _dec(q.spl, false).trim().toLowerCase() : '';
         return {
           accounts,
           pa: accounts[0],
@@ -153,6 +164,9 @@ const UpiQr = (() => {
           am: q.am != null ? _dec(q.am, true).trim() : '',
           params,
           multi: accounts.length > 1,
+          // A gateway order token is 32 lowercase hex characters. Anything
+          // else is treated as absent rather than passed on as a "token".
+          orderToken: /^[a-f0-9]{32}$/.test(splRaw) ? splRaw : '',
         };
       }
     }

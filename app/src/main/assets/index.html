@@ -299,6 +299,18 @@
 <section class="screen" id="sc3" aria-label="Configure split plan">
 <div class="wrap">
 
+  <!-- Unfinished run restored from the last session (WS-3). Non-blocking. -->
+  <div class="resume-banner" id="resume-banner" role="status" style="display:none;">
+    <div class="rb-body">
+      <div class="rb-title">You have an unfinished run</div>
+      <div class="rb-sub" id="resume-sub"></div>
+    </div>
+    <div class="rb-actions">
+      <button class="btn btn-pri btn-sm" onclick="resumeRun()">Resume</button>
+      <button class="btn btn-ghost btn-sm" onclick="discardRun()">Discard</button>
+    </div>
+  </div>
+
   <div class="card">
     <div class="ch">Installment Plan</div>
 
@@ -308,9 +320,9 @@
         <div class="sc-sub">Max ₹1,999 per part</div>
       </div>
       <div class="sc-btns">
-        <button class="sc-btn" onclick="adjParts(-1)" aria-label="Fewer parts">−</button>
+        <button class="sc-btn" id="sc-minus" onclick="adjParts(-1)" aria-label="Fewer parts">−</button>
         <div class="sc-val" id="sc-val" aria-live="polite" aria-label="Number of parts">0</div>
-        <button class="sc-btn" onclick="adjParts(+1)" aria-label="More parts">+</button>
+        <button class="sc-btn" id="sc-plus" onclick="adjParts(+1)" aria-label="More parts">+</button>
       </div>
     </div>
 
@@ -333,6 +345,8 @@
       </button>
     </div>
 
+    <p class="m-hint" id="order-lock" style="display:none;color:var(--warn,#b45309);font-weight:600;"
+       role="status"></p>
     <div class="split-preview" id="split-preview" role="list" aria-label="Split amounts"></div>
   </div>
 
@@ -559,6 +573,22 @@
 
   <div class="card">
     <div class="ch">
+      <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-dash"/></svg>
+      Today
+      <span class="ch-tag" id="mh-refreshed">—</span>
+    </div>
+    <div class="m-strip" id="mh-totals">
+      <div class="m-stat"><div class="m-stat-v" id="mh-claimed">—</div><div class="m-stat-l">Claimed</div></div>
+      <div class="m-stat"><div class="m-stat-v" id="mh-observed">—</div><div class="m-stat-l">Reported</div></div>
+      <div class="m-stat"><div class="m-stat-v" id="mh-reconciled">—</div><div class="m-stat-l">Reconciled</div></div>
+    </div>
+    <button class="btn btn-ghost btn-sm btn-full" onclick="gwLoadHomeTotals(true)" style="margin-top:10px;">
+      Refresh today
+    </button>
+  </div>
+
+  <div class="card">
+    <div class="ch">
       <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-store"/></svg>
       Your business
     </div>
@@ -604,8 +634,60 @@
     <p class="m-hint">The <b>first</b> account is the primary. Ordinary UPI apps that scan your QR pay only that one — so put your main account first.</p>
   </div>
 
+  <!-- OPTIONAL: SplitPay Gateway (connected mode) -->
+  <details class="card m-details" id="gw-card">
+    <summary>Connected mode <span class="ch-tag">optional</span></summary>
+    <p class="m-hint" style="margin-top:8px;">
+      Connect a self-hosted SplitPay Gateway to create real orders, watch reported
+      parts live, and reconcile them against a bank statement. Your merchant key is
+      stored in the Android Keystore and never leaves native code. HTTPS only.
+    </p>
+    <div class="fld">
+      <label class="lbl" for="gw-url">Gateway URL</label>
+      <input type="url" id="gw-url" placeholder="https://pay.example.com" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="fld">
+      <label class="lbl" for="gw-mid">Merchant ID</label>
+      <input type="text" id="gw-mid" placeholder="12 hex characters" autocomplete="off" spellcheck="false" maxlength="12">
+    </div>
+    <div class="fld">
+      <label class="lbl" for="gw-key">Merchant API key</label>
+      <input type="password" id="gw-key" placeholder="spk_… (leave blank to keep the saved key)" autocomplete="off" spellcheck="false">
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-pri btn-sm" onclick="gwSave()">Save connection</button>
+      <button class="btn btn-ghost btn-sm" onclick="gwTest()">Test</button>
+      <button class="btn btn-ghost btn-sm" onclick="gwDisconnect()">Disconnect</button>
+    </div>
+    <p class="m-hint" id="gw-msg" aria-live="polite" style="margin-top:10px;"></p>
+  </details>
+
+  <!-- OPTIONAL: create a server-side order (connected mode only) -->
+  <div class="card" id="gw-order-card" style="display:none;">
+    <div class="ch">
+      <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-send"/></svg>
+      Payment request
+      <span class="ch-tag">connected</span>
+    </div>
+    <div class="fld">
+      <label class="lbl" for="gw-amt">Amount (₹)</label>
+      <input type="tel" inputmode="numeric" id="gw-amt" placeholder="e.g. 4500" maxlength="5">
+    </div>
+    <div class="fld">
+      <label class="lbl" for="gw-note">Note (optional)</label>
+      <input type="text" id="gw-note" placeholder="e.g. Invoice 214" maxlength="100">
+    </div>
+    <button class="btn btn-pri btn-full" id="gw-create-btn" onclick="gwCreateOrder()">
+      Create order QR
+    </button>
+    <p class="m-hint">The customer scans this with SplitPay; the parts and receiving accounts come from your gateway, not from their device.</p>
+  </div>
+
 </div>
 <div class="bottom-dock">
+  <button class="btn btn-ghost" onclick="gwOpenOrders()" aria-label="Orders" style="padding:16px 18px;">
+    Orders
+  </button>
   <button class="btn btn-pri btn-full" onclick="merchantGenerate()" style="font-size:1.1rem;padding:16px;">
     Generate QR <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-qr"/></svg>
   </button>
@@ -624,6 +706,15 @@
     </div>
     <p class="qr-note" id="mq-note"></p>
     <p class="m-hint warn" id="mq-dense" style="display:none;"></p>
+    <div id="m-notif-banner" style="margin-top:12px;font-size:0.85rem;padding:8px 12px;border-radius:8px;background:var(--card);border:1.5px solid var(--bdr);text-align:center;"></div>
+  </div>
+
+  <div class="card" id="mq-live-card" style="display:none;margin-top:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <span style="font-weight:700;font-size:0.95rem;">⚡ Live Payments Detected</span>
+      <span id="mq-live-count" class="badge" style="background:var(--ok);color:var(--bg);padding:2px 8px;border-radius:12px;font-size:0.8rem;">0</span>
+    </div>
+    <div id="mq-live-list" style="display:flex;flex-direction:column;gap:8px;"></div>
   </div>
 
   <details class="card m-details">
@@ -638,6 +729,100 @@
   </button>
   <button class="btn btn-pri btn-full" onclick="merchantShare()" style="font-size:1.1rem;padding:16px;">
     <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-share"/></svg> Share QR
+  </button>
+</div>
+</section>
+
+<!-- ── RECEIVE MODE 3: CONNECTED ORDER (optional) ────────────────── -->
+<section class="screen" id="scm3" aria-label="Connected payment request">
+<div class="wrap">
+
+  <div class="card qrcard">
+    <div class="qr-name" id="gq-name">Payment request</div>
+    <div class="qr-sub"  id="gq-sub"></div>
+    <div class="qrbox">
+      <canvas id="gq-canvas" role="img" aria-label="Payment request QR code"></canvas>
+    </div>
+    <p class="qr-note" id="gq-note"></p>
+    <p class="m-hint" id="gq-observed" aria-live="polite"></p>
+  </div>
+
+  <div class="card">
+    <div class="ch">
+      Parts
+      <span class="ch-tag" id="gq-status">—</span>
+    </div>
+    <div class="m-list" id="gq-parts"></div>
+    <p class="m-hint">
+      <b>Reported</b> means the payer (or this phone's bank alerts) said a part was
+      paid. It is not proof of settlement — only <b>Reconciled</b> parts matched an
+      imported bank statement.
+    </p>
+
+    <details class="m-details">
+      <summary>Reconcile from a bank statement</summary>
+      <p class="m-hint">Upload the CSV/TSV your bank exports, or paste one line per credit: <code>amount UTR</code>. UTR is optional but resolves equal-amount parts.</p>
+      <label class="btn btn-ghost btn-sm btn-full" for="gq-csv" style="margin-bottom:10px;">
+        <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-img"/></svg> Choose statement file
+      </label>
+      <input type="file" id="gq-csv" accept=".csv,.tsv,text/csv,text/tab-separated-values"
+             onchange="gwStatementFile(this)" style="display:none;">
+      <p class="m-hint" id="gq-file-note" style="margin:0 0 4px;"></p>
+      <textarea id="gq-reconcile" rows="4" inputmode="numeric" oninput="gwStatementEdited()"
+                placeholder="1666 123456789012"
+                style="width:100%;padding:12px;border:1.5px solid var(--bdr);border-radius:10px;background:var(--card);color:var(--ink);font-family:'Space Mono',monospace;font-size:0.9rem;"></textarea>
+      <button class="btn btn-ghost btn-full btn-sm" id="gq-preview-btn" onclick="gwPreviewStatement()" style="margin-top:10px;">
+        Preview matches
+      </button>
+      <div class="m-list" id="gq-preview" style="margin-top:10px;"></div>
+      <p class="m-hint" id="gq-preview-summary" aria-live="polite" style="margin-top:8px;"></p>
+      <button class="btn btn-pri btn-full btn-sm" id="gq-commit-btn" onclick="gwCommitStatement()" style="margin-top:10px;" disabled>
+        Match parts
+      </button>
+    </details>
+  </div>
+
+</div>
+<div class="bottom-dock">
+  <button class="btn btn-ghost" onclick="gwRefresh()" aria-label="Refresh order">
+    <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-repeat"/></svg>
+  </button>
+  <button class="btn btn-ghost" onclick="gwCancelOrder()" aria-label="Cancel order" style="padding:16px 18px;">
+    <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-x"/></svg>
+  </button>
+  <button class="btn btn-pri btn-full" onclick="gwNewOrder()" style="font-size:1.1rem;padding:16px;">
+    New request
+  </button>
+</div>
+</section>
+
+<!-- ── RECEIVE MODE 4: ORDERS (connected mode only) ──────────────── -->
+<section class="screen" id="scm4" aria-label="Recent orders">
+<div class="wrap">
+
+  <div class="card">
+    <div class="ch">
+      <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-dash"/></svg>
+      Orders
+      <span class="ch-tag" id="ol-count">—</span>
+    </div>
+    <p class="m-stat-cap">Today</p>
+    <div class="m-strip" id="ol-summary"></div>
+    <p class="m-hint" id="ol-note" aria-live="polite" style="margin:14px 0;">Loading orders…</p>
+    <div class="m-list" id="ol-list" role="list"></div>
+    <p class="m-hint">
+      <b>Claimed</b> is the payer's word, <b>Reported</b> means this phone saw a credit
+      alert. Only <b>Reconciled</b> parts matched an imported bank statement.
+    </p>
+  </div>
+
+</div>
+<div class="bottom-dock">
+  <button class="btn btn-ghost" onclick="gwLoadOrders()" aria-label="Refresh orders">
+    <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-repeat"/></svg>
+  </button>
+  <button class="btn btn-pri btn-full" onclick="gwNewOrder()" style="font-size:1.1rem;padding:16px;">
+    New request
   </button>
 </div>
 </section>
@@ -1017,6 +1202,17 @@
           your accounts. Regular UPI apps that scan your QR pay only the primary (first) account.
         </p>
       </div>
+
+      <div class="about-section">
+        <div class="about-section-head">Connected mode (optional gateway)</div>
+        <p class="about-body-text">
+          A merchant who runs their own <b>SplitPay Gateway</b> can connect it in Receive mode. Payment requests
+          are then created server-side, so the payer's parts and accounts match exactly what the merchant will
+          reconcile. A reported part is only an alert; it becomes <b>reconciled</b> when the merchant matches it
+          against a bank statement. The merchant key is stored in the Android Keystore (never in the WebView),
+          all traffic is HTTPS, and SplitPay itself still operates no server.
+        </p>
+      </div>
     </div>
 
     <!-- ── FAQ TAB ────────────────────────────────────────────────── -->
@@ -1040,13 +1236,48 @@
         </details>
 
         <details class="faq-item">
+          <summary class="faq-q">How do I know a part was actually paid?</summary>
+          <div class="faq-a">You confirm it. A success or "submitted" response from the UPI app only opens a confirmation sheet — it is not independent proof from your bank. Check the transaction in your UPI app's history before marking a part paid. Auto-Verify is best-effort and can miss or misread a notification.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Why did the UPI app reject a payment?</summary>
+          <div class="faq-a">Some UPI apps refuse intent payments to personal VPAs (Paytm is a common example), and banks or PSPs can decline for their own risk reasons. SplitPay then offers the same part as a QR code, which you can scan from another device or app. A rejected part is never counted as paid.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Why were later parts declined?</summary>
+          <div class="faq-a">Splitting creates several separate transactions, so your bank's daily count or amount limits — and its fraud checks — apply to each one. Rapid repeats are more likely to be flagged. Switch to Manual mode, space the parts out, and retry later; the run is saved as partial so you can see exactly what went through.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Can SplitPay refund or cancel a part?</summary>
+          <div class="faq-a">No. SplitPay never holds money, so it cannot reverse a transfer, cancel a pending payment, or issue a refund. Once a part leaves for the UPI app, only that app and your bank can act on it.</div>
+        </details>
+
+        <details class="faq-item">
           <summary class="faq-q">Does SplitPay work with PhonePe / GPay / Paytm?</summary>
           <div class="faq-a">Yes — SplitPay generates standard upi:// links. Any installed UPI app that handles those links (PhonePe, GPay, Paytm, BHIM, Amazon Pay, and more) will open when SplitPay launches a part.</div>
         </details>
 
         <details class="faq-item">
+          <summary class="faq-q">What's inside the UPI link SplitPay opens?</summary>
+          <div class="faq-a">A standard UPI payment link carrying the payee's UPI ID, the part amount and — when you entered one — your note. Currency stays INR, the UPI default. SplitPay deliberately does not add a bank transaction-reference field: NPCI reserves it for registered merchant acquirers, and an arbitrary value can make banks reject the payment after you enter your PIN.</div>
+        </details>
+
+        <details class="faq-item">
           <summary class="faq-q">What is the maximum amount?</summary>
-          <div class="faq-a">₹10,000 per split sequence (5 parts of ₹1,999 + one adjusted part). This is a product limit to keep sequences short. The underlying UPI limit depends on your bank.</div>
+          <div class="faq-a">Starts at ₹1 and is capped at ₹10,000 per run, in whole rupees. Each part must be between ₹1 and ₹1,999, so the app needs at least ceil(total ÷ 1,999) parts and allows up to 200 (or the total in rupees, if smaller). These are SplitPay's limits; your bank's own UPI limits still apply.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Why can't I choose any number of parts?</summary>
+          <div class="faq-a">Random mode requires every part to have a unique amount. With each part limited to ₹1–₹1,999, some totals cannot support many distinct values, so the app clamps the count to a feasible range. Equal mode only needs enough parts to keep every part at or below ₹1,999, and allows up to 200 parts — or the total in rupees when that is smaller.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Are the MDR savings exact?</summary>
+          <div class="faq-a">No — they are estimates. SplitPay applies 0.4% above ₹2,000, capped at ₹300, to show what a merchant would otherwise pay. The saving belongs to the merchant, not the payer, and the actual rule is set by NPCI/RBI and can change.</div>
         </details>
 
         <details class="faq-item">
@@ -1061,7 +1292,22 @@
 
         <details class="faq-item">
           <summary class="faq-q">Can I use SplitPay without an internet connection?</summary>
-          <div class="faq-a">Yes. The app and all its features work fully offline. The only network activity is the UPI deep link that opens your UPI app — and that's handled by the UPI app, not SplitPay.</div>
+          <div class="faq-a">Yes — everything except the optional Check for updates button in About works offline. That button asks GitHub for the latest release; no payment data is sent. UPI links are handed to your UPI app through Android intents, not over the network.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">How many accounts can a merchant QR hold?</summary>
+          <div class="faq-a">Up to 12 UPI IDs, de-duplicated and validated before they are encoded. The first account is primary: any ordinary UPI app pays that one and ignores the rest, while SplitPay payers can spread their parts across all of them. SplitPay validates the format of each ID, not who owns it.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Does Receive history prove a customer paid?</summary>
+          <div class="faq-a">No. It is a log of QRs generated on this device, and an offline QR has no backend behind it, so SplitPay cannot see whether anyone scanned or paid one. Connected-mode orders are the exception: their reported/reconciled state lives on the merchant's own gateway. Either way, confirm credits in your bank or UPI app.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">What does Auto-Verify actually do?</summary>
+          <div class="faq-a">With Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps on the device. It shows observed credits in Receive mode and can auto-confirm a matching part while you pay. It works offline, can miss or misfire, and is never a substitute for checking your bank statement.</div>
         </details>
 
       </div>
@@ -1083,16 +1329,16 @@
         <div class="priv-item">
           <div class="pi-icon ok"><svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg></div>
           <div class="pi-body">
-            <div class="pi-title">Fully offline</div>
-            <div class="pi-desc">SplitPay makes no network requests. It has no server, no API, and no backend. The only web request is loading this interface — the payment logic runs entirely on your phone.</div>
+            <div class="pi-title">No server by default</div>
+            <div class="pi-desc">SplitPay has no SplitPay-operated server, API, or account. The only outbound request is the optional update check in About; payment logic and all app data stay on your phone.</div>
           </div>
         </div>
 
         <div class="priv-item">
           <div class="pi-icon ok"><svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg></div>
           <div class="pi-body">
-            <div class="pi-title">Local storage only</div>
-            <div class="pi-desc">Your UPI history, payment records, merchant accounts, and preferences are saved to your device's local storage (localStorage). They never leave your phone.</div>
+            <div class="pi-title">Local storage by default</div>
+            <div class="pi-desc">Your UPI history, payment records, merchant accounts, and preferences are saved to your device's local storage (localStorage) and stay on your phone. Only a merchant who deliberately enables Connected mode sends order data to the gateway they host; that merchant key is encrypted in the Android Keystore, not localStorage.</div>
           </div>
         </div>
 
@@ -1186,6 +1432,7 @@
 <script src="js/runner.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/merchant.js"></script>
+<script src="js/gateway.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/settings.js"></script>
   <script src="js/about.js"></script>
@@ -1200,6 +1447,8 @@
     if (t && t !== 'system') document.documentElement.setAttribute('data-theme', t);
     const tc = document.getElementById('turbo-chk');
     if (tc) tc.checked = Storage.turboDefault;
+    // WS-3: reopen an interrupted run as a locked plan with a resume banner.
+    bootPendingRun();
   } catch (_) {}
 })();
 </script>

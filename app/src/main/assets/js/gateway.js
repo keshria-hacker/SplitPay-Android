@@ -1,0 +1,863 @@
+/* ═══════════════════════════════════════════════════════════════════
+   SplitPay — gateway.js   (load after merchant.js, before bridge.js)
+
+   Optional "Connected mode". Everything here is inert unless the native
+   SplitPayGateway bridge exists AND a merchant gateway is configured.
+
+   Two very different users share this module:
+
+   PAYER
+     A scanned merchant QR carries a `spl=<token>` parameter. The plan is
+     loaded from the gateway — the merchant, not the payer, decides the
+     parts and which account each one goes to. Confirmed parts are
+     reported back as OBSERVED (an alert, never settlement).
+
+   MERCHANT
+     Receive mode can create a server-side order for an amount, show its
+     QR, watch reported parts live, and mark parts RECONCILED from an
+     imported bank statement. Only reconciliation claims money arrived.
+
+   SECURITY NOTES
+     • No request is made from this file: every call goes through the
+       native GatewayClient, so the merchant key never enters JS.
+     • The order token is 32 hex characters and only proves access to one
+       order; it is safe to put in the QR.
+     • A payer claim can be wrong or malicious. The UI never turns a
+       report into "paid".
+   ═══════════════════════════════════════════════════════════════════ */
+
+const Gateway = (() => {
+  'use strict';
+
+  let _cfg = { url: '', merchantId: '', connected: false };
+  let _seq = 0;
+  const _pending = new Map();
+  const _reported = new Set();      // payer: parts already sent this run
+  let _merchantOrder = null;        // merchant: order open on scm3
+  let _pollTimer = null;
+
+  const native = () => (window.SplitPayGateway && typeof window.SplitPayGateway.gatewayConfig === 'function')
+    ? window.SplitPayGateway : null;
+
+  // ─── TRANSPORT ────────────────────────────────────────────────────
+
+  /** Native client calls this on every completed request. */
+  window.onGatewayResult = function (requestId, ok, status, body) {
+    const pending = _pending.get(requestId);
+    if (!pending) return;
+    _pending.delete(requestId);
+    clearTimeout(pending.timer);
+
+    let data = null;
+    try { data = body ? JSON.parse(body) : null; } catch (_) { data = null; }
+
+    if (ok) { pending.resolve(data); return; }
+    const message = (data && data.error) || ('Gateway request failed' + (status ? ' (' + status + ')' : ''));
+    const err = new Error(message);
+    err.code = (data && data.code) || 'GATEWAY_ERROR';
+    err.status = status;
+    pending.reject(err);
+  };
+
+  function invoke(method, args) {
+    return new Promise((resolve, reject) => {
+      const bridge = native();
+      if (!bridge) {
+        reject(Object.assign(new Error('Connected mode needs the SplitPay Android app'), { code: 'NO_BRIDGE' }));
+        return;
+      }
+      const id = 'gw' + (++_seq).toString(36) + Date.now().toString(36);
+      const timer = setTimeout(() => {
+        if (_pending.delete(id)) reject(Object.assign(new Error('Gateway timed out'), { code: 'TIMEOUT' }));
+      }, 25000);
+      _pending.set(id, { resolve, reject, timer });
+      try { bridge[method](id, ...args); }
+      catch (e) {
+        _pending.delete(id);
+        clearTimeout(timer);
+        reject(Object.assign(new Error('Gateway bridge failed'), { code: 'BRIDGE_ERROR' }));
+      }
+    });
+  }
+
+  // ─── CONFIG ───────────────────────────────────────────────────────
+
+  function available() { return !!native(); }
+  function isConnected() { return !!(available() && _cfg.connected); }
+  function config() { return { url: _cfg.url, merchantId: _cfg.merchantId, connected: isConnected() }; }
+
+  function loadConfig() {
+    try {
+      _cfg = native() ? JSON.parse(native().gatewayConfig()) : { url: '', merchantId: '', connected: false };
+    } catch (_) {
+      _cfg = { url: '', merchantId: '', connected: false };
+    }
+    _renderConnectState();
+    return config();
+  }
+
+  /**
+   * Save the gateway URL + merchant key. The key is passed straight to
+   * native storage and is never kept in a JS variable afterwards.
+   */
+  function connect(url, merchantId, apiKey) {
+    const bridge = native();
+    if (!bridge) throw new Error('Connected mode needs the SplitPay Android app');
+    let result;
+    try { result = JSON.parse(bridge.gatewaySaveConfig(url, merchantId, apiKey || '')); }
+    catch (_) { result = { ok: false, error: 'Could not save the connection' }; }
+    if (!result.ok) throw new Error(result.error || 'Could not save the connection');
+    return loadConfig();
+  }
+
+  function disconnect() {
+    const bridge = native();
+    if (bridge) bridge.gatewayClearConfig();
+    _cfg = { url: '', merchantId: '', connected: false };
+    _merchantOrder = null;
+    _stopPolling();
+    _renderConnectState();
+    return config();
+  }
+
+  function test() { return invoke('gatewayTest', []); }
+
+  // ─── PAYER: LOAD A MERCHANT ORDER ─────────────────────────────────
+
+  function isOrderQr(r) { return !!(r && r.orderToken); }
+
+  function fetchOrder(token) { return invoke('gatewayFetchOrder', [token]); }
+
+  /**
+   * Send a claim with whatever the UPI app returned. Empty strings keep the
+   * native argument count fixed; native storage only forwards refs that pass
+   * the 12–35 printable-character rule.
+   */
+  function claimPart(token, partNo, utr, evidence) {
+    const ref = evidence && typeof evidence === 'object' ? evidence : {};
+    return invoke('gatewayClaimPart', [
+      token, partNo, utr || '', ref.txnRef || '', ref.approvalRef || '',
+    ]);
+  }
+
+  /**
+   * Load a scanned merchant order and turn it into the payer's plan.
+   * The gateway's parts win over any local split math: the merchant is
+   * the one collecting, so their plan is the contract.
+   */
+  async function attachToPayFlow(token, scanned) {
+    if (!isConnected()) {
+      toast('This QR is a SplitPay merchant order. Connect to a gateway to load its plan.', true);
+      return false;
+    }
+    toast('Loading merchant order…');
+    let order;
+    try { order = await fetchOrder(token); }
+    catch (err) {
+      toast(err.code === 'NOT_FOUND' ? 'That merchant order does not exist' : err.message, true);
+      return false;
+    }
+    if (!order || !Array.isArray(order.parts) || !order.parts.length) {
+      toast('Merchant order is incomplete', true);
+      return false;
+    }
+    if (scanned && scanned.pa && order.primaryAccount &&
+        scanned.pa.toLowerCase() !== order.primaryAccount.toLowerCase()) {
+      toast('This QR does not match the loaded order', true);
+      return false;
+    }
+    applyPayerOrder(order);
+    return true;
+  }
+
+  function applyPayerOrder(order) {
+    const parts = order.parts.slice();
+    if (FSM.isRunning) { toast('Finish or cancel the payment first', true); return; }
+
+    // The order defines whole-rupee parts. Refuse rather than silently
+    // rounding a plan the merchant will be checking against.
+    const rupees = parts.map(p => p.amountPaise / 100);
+    if (rupees.some(r => !Number.isInteger(r))) {
+      toast('This order has parts below ₹1 — cannot display it', true);
+      return;
+    }
+
+    S.order = {
+      id: order.id,
+      token: order.token,
+      status: order.status,
+      parts: parts,
+      merchantName: (order.merchant && order.merchant.name) || '',
+    };
+    _reported.clear();
+
+    // Seed the normal pay flow first so every screen is populated, then
+    // overwrite the plan with the server's.
+    setValue('iupi', order.primaryAccount);
+    setValue('iname', (order.merchant && order.merchant.name) || '');
+    setValue('iamt', String(order.amountPaise / 100));
+    setValue('inote', order.note || '');
+    syncChips();
+
+    if (FSM.state === FSM.ST.PAYEE) toStep2();
+    if (FSM.state === FSM.ST.AMOUNT) toStep3();
+
+    S.upi = order.primaryAccount;
+    S.name = (order.merchant && order.merchant.name) || '';
+    S.note = order.note || '';
+    S.total = order.amountPaise / 100;
+    S.payees = order.accounts.slice();
+    S.splits = rupees;
+    S.splitMode = 'equal';
+    S.customParts = rupees.length;
+    S.assign = parts.map(p => {
+      const idx = S.payees.findIndex(a => a.toLowerCase() === String(p.accountVpa).toLowerCase());
+      return idx >= 0 ? idx : 0;
+    });
+    S.assignManual = true;           // keep the merchant's assignment
+    S.refs = S.splits.map((_, i) => makeRef(i + 1));
+    S.upiParams = {};
+
+    setText('sc-val', String(rupees.length));
+    toggleClass('st-eq', 'on', true);
+    toggleClass('st-rnd', 'on', false);
+    toggleVis('reshuffle-btn', false);
+    renderPreview();
+    _renderOrderLock();
+    haptic('heavy');
+    toast('Merchant order loaded · ' + rupees.length + (rupees.length > 1 ? ' parts' : ' part'));
+  }
+
+  /** A merchant order's plan is fixed — lock the editors and say why. */
+  function isPlanLocked() { return !!(S.order && S.order.id); }
+
+  function _renderOrderLock() {
+    const locked = isPlanLocked();
+    const note = $('order-lock');
+    if (note) {
+      note.style.display = locked ? '' : 'none';
+      if (locked) {
+        note.textContent = 'Merchant order ' + S.order.id.slice(4).toUpperCase() +
+          ' — parts and accounts are fixed by the merchant.';
+      }
+    }
+    // The ± controls are the only part of the plan chrome that would
+    // otherwise look editable; restore them on a normal (unlocked) plan.
+    toggleVis('sc-minus', !locked);
+    toggleVis('sc-plus', !locked);
+  }
+
+  /**
+   * Report one confirmed part. Idempotent per part per run: a retried
+   * tap must not create a second claim. Failure is silent — the plan
+   * still works offline and the merchant can reconcile from a statement.
+   */
+  function reportPart(partNo, utr, evidence) {
+    const order = S.order;
+    if (!order || !order.token || !isConnected()) return Promise.resolve(null);
+    const key = order.id + ':' + partNo;
+    if (_reported.has(key)) return Promise.resolve(null);
+    _reported.add(key);
+    return claimPart(order.token, partNo, utr || '', evidence)
+      .then(view => {
+        if (view && S.order) {
+          S.order.status = view.status;
+          S.order.parts = view.parts;
+        }
+        return view;
+      })
+      .catch(() => { _reported.delete(key); return null; });
+  }
+
+  /** Called by the notification bridge when a credit matches an open part. */
+  function observedCredit(amount, utr) {
+    const rupees = Math.round(Number(amount));
+
+    // Merchant side first: a credit detected while an order is open on the
+    // Receive screen belongs to that order. Reported as an alert only.
+    const order = _merchantOrder;
+    if (isConnected() && order && Array.isArray(order.parts)) {
+      const part = order.parts.find(p => p.status === 'PENDING' && p.amountPaise / 100 === rupees);
+      if (part) {
+        observePart(order.id, part.partNo, utr).then(renderMerchantOrder).catch(() => {});
+        return;
+      }
+    }
+
+    // Payer side, only while a sequence is actually running: the UTR is
+    // useful evidence on the claim, but confirmation still goes through
+    // the normal "did it work?" sheet.
+    if (S.order && S.order.token && S.running) {
+      // In manual mode the part being paid is the row the payer tapped, not
+      // the first unpaid part of the same amount — equal splits would
+      // otherwise hang the UTR on part 1 while part 3 was the one paid.
+      const tapped = S.mode === 'manual' ? S.mPendingIdx : -1;
+      const open = i => S.splits[i] === rupees && !S.paid[i] && !S.failed[i];
+      const idx = tapped >= 0 && open(tapped)
+        ? tapped
+        : S.splits.findIndex((a, i) => open(i));
+      if (idx >= 0) _lastUtr[idx] = utr || '';
+    }
+  }
+
+  const _lastUtr = {};
+  function utrFor(partNo) { return _lastUtr[partNo - 1] || ''; }
+
+  /**
+   * Rebuild the per-run "already claimed" set after a resume. Parts the old
+   * session confirmed are not reported again; only parts still open are.
+   */
+  function seedReported(order, partNos) {
+    if (!order || !order.id) return;
+    (partNos || []).forEach(n => { if (n >= 1) _reported.add(order.id + ':' + n); });
+  }
+
+  // ─── MERCHANT: ORDER LIST (screen m4) ─────────────────────────────
+
+  let _orders = [];
+  let _ordersBusy = false;
+  let _ordersAt = 0;          // when _orders was last fetched, for the home cache
+  let _homeBusy = false;
+
+  function listOrders() { return invoke('gatewayListOrders', []); }
+
+  function _money(v) { return '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN'); }
+
+  /** Time of day for today's orders, short date for anything older. */
+  function _orderTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toDateString() === new Date().toDateString()
+      ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : d.toLocaleDateString([], { day: '2-digit', month: 'short' });
+  }
+
+  /** Today's money per evidence level, summed from the parts the server returned. */
+  function _todayTotals(orders) {
+    const today = new Date().toDateString();
+    const totals = { claimed: 0, observed: 0, reconciled: 0 };
+    orders.forEach(o => {
+      const d = new Date(o.createdAt);
+      if (isNaN(d.getTime()) || d.toDateString() !== today) return;
+      totals.observed += Number(o.observedPaise || 0) / 100;
+      totals.reconciled += Number(o.reconciledPaise || 0) / 100;
+      (o.parts || []).forEach(p => {
+        // Level 0 means "not reported" — never count money against it.
+        if (Number(p.evidenceLevel || 0) >= 1) totals.claimed += Number(p.amountPaise || 0) / 100;
+      });
+    });
+    return totals;
+  }
+
+  /** Paint the merchant home strip from the cached order list. */
+  function _paintTodayTotals() {
+    if (!$('mh-claimed')) return;
+    const totals = _todayTotals(_orders);
+    setText('mh-claimed', _money(totals.claimed));
+    setText('mh-observed', _money(totals.observed));
+    setText('mh-reconciled', _money(totals.reconciled));
+    setText('mh-refreshed', _ordersAt ? 'updated ' + _orderTime(new Date(_ordersAt).toISOString()) : '−');
+  }
+
+  /**
+   * Today's claimed / reported / reconciled money on the merchant home.
+   * Cached for a minute so opening Receive mode does not hit the gateway on
+   * every visit; the Refresh button (force) always goes to the server.
+   */
+  async function gwLoadHomeTotals(force) {
+    if (!$('mh-claimed')) return;
+    if (!isConnected()) {
+      _orders = [];
+      ['mh-claimed', 'mh-observed', 'mh-reconciled'].forEach(id => setText(id, '−'));
+      setText('mh-refreshed', 'connect a gateway');
+      return;
+    }
+    if (!force && _ordersAt && Date.now() - _ordersAt < 60000) { _paintTodayTotals(); return; }
+    if (_homeBusy) return;
+    _homeBusy = true;
+    try {
+      const res = await listOrders();
+      _orders = (res && Array.isArray(res.orders)) ? res.orders : [];
+      _ordersAt = Date.now();
+      _paintTodayTotals();
+      if ($('ol-list')) renderOrderList(_orders);
+    } catch (err) {
+      setText('mh-refreshed', 'could not refresh');
+      if (force) toast(err.message, true);
+    } finally {
+      _homeBusy = false;
+    }
+  }
+
+  function _orderTone(status) {
+    if (status === 'RECONCILED') return 'var(--ok)';
+    if (status === 'CANCELLED') return 'var(--ink3)';
+    return 'var(--warn)';
+  }
+
+  function renderOrderList(orders) {
+    if (Array.isArray(orders)) _orders = orders;
+    if (!$('ol-list')) return;
+
+    const totals = _todayTotals(_orders);
+    setHtml('ol-summary',
+      '<div class="m-stat"><div class="m-stat-v">' + _money(totals.claimed) + '</div><div class="m-stat-l">Claimed</div></div>' +
+      '<div class="m-stat"><div class="m-stat-v">' + _money(totals.observed) + '</div><div class="m-stat-l">Reported</div></div>' +
+      '<div class="m-stat"><div class="m-stat-v">' + _money(totals.reconciled) + '</div><div class="m-stat-l">Reconciled</div></div>');
+
+    setText('ol-count', _orders.length ? String(_orders.length) : '—');
+    _paintTodayTotals();
+
+    setHtml('ol-list', _orders.map(o => {
+      const meta = [
+        _orderTime(o.createdAt),
+        Number(o.partsReconciled || 0) + '/' + Number(o.partsCount || 0) + ' reconciled',
+        o.note || '',
+      ].filter(Boolean).map(esc).join(' · ');
+
+      return '<button class="ord-row" type="button" data-id="' + esc(o.id) + '" ' +
+        'onclick="gwOpenOrder(this.dataset.id)">' +
+        '<div class="ord-row-main">' +
+          '<div class="ord-row-amt">₹' + Number(o.amount || 0).toLocaleString('en-IN') + '</div>' +
+          '<div class="ord-row-sub">' + meta + '</div>' +
+        '</div>' +
+        '<div class="ord-row-side" style="color:' + _orderTone(o.status) + ';">' +
+          esc(_statusLabel(o.status)) + '</div>' +
+      '</button>';
+    }).join(''));
+  }
+
+  function gwOpenOrders() {
+    haptic('light');
+    _mGo('m4');
+    renderOrderList();                 // last known list, so the screen is never blank
+    gwLoadOrders();
+  }
+
+  async function gwLoadOrders() {
+    const note = $('ol-note');
+    if (!isConnected()) {
+      _orders = [];
+      renderOrderList([]);
+      if (note) {
+        note.textContent = 'Connected mode is off. Add a gateway under Receive → Connected mode.';
+        note.style.display = '';
+      }
+      return;
+    }
+    if (_ordersBusy) return;
+    _ordersBusy = true;
+    if (note) { note.textContent = 'Loading orders…'; note.style.display = ''; }
+    try {
+      const res = await listOrders();
+      _ordersAt = Date.now();
+      renderOrderList((res && Array.isArray(res.orders)) ? res.orders : []);
+      if (note) {
+        note.textContent = _orders.length ? '' : 'No orders yet. Create a payment request from the Receive tab.';
+        note.style.display = _orders.length ? 'none' : '';
+      }
+    } catch (err) {
+      if (note) { note.textContent = err.message; note.style.display = ''; }
+      toast(err.message, true);
+    } finally {
+      _ordersBusy = false;
+    }
+  }
+
+  /** Open one order from the list on the live order screen. */
+  function gwOpenOrder(id) {
+    const picked = _orders.find(o => o.id === id);
+    if (!picked) return;
+    _merchantOrder = picked;
+    renderMerchantOrder();
+    _mGo('m3');
+    _startPolling();
+    gwRefresh();                       // the list view may be a few seconds stale
+  }
+
+  // ─── MERCHANT: ORDERS ─────────────────────────────────────────────
+
+  function createOrder(amountRupees, note) {
+    // The fourth argument (merchantOrderId) is part of the native signature;
+    // omit it and the bridge hands Kotlin a null for a non-null parameter.
+    return invoke('gatewayCreateOrder', [String(amountRupees), note || '', '']);
+  }
+
+  function observePart(orderId, partNo, utr) {
+    return invoke('gatewayObservePart', [orderId, partNo, utr || '']);
+  }
+
+  function cancelOrder(orderId) { return invoke('gatewayCancelOrder', [orderId]); }
+
+  /**
+   * Match a statement against the order. `dryRun` returns the decisions the
+   * gateway would make without writing any of them.
+   * @param {string} orderId
+   * @param {{entries?: object[], csv?: string}} payload
+   * @param {{dryRun?: boolean}} [options]
+   */
+  function reconcile(orderId, payload, { dryRun = false } = {}) {
+    const source = payload || {};
+    if (source.csv) return invoke('gatewayReconcileCsv', [orderId, source.csv, dryRun]);
+    return invoke('gatewayReconcile', [orderId, JSON.stringify(source.entries || []), dryRun]);
+  }
+
+  function merchantOrder() { return _merchantOrder; }
+
+  // ─── MERCHANT UI ──────────────────────────────────────────────────
+
+  function _renderConnectState() {
+    const connected = isConnected();
+    const msg = $('gw-msg');
+    const card = $('gw-order-card');
+    if (msg) {
+      msg.textContent = available()
+        ? (connected
+          ? 'Connected to ' + (_cfg.url || '').replace(/^https:\/\//, '') + ' as ' + _cfg.merchantId
+          : 'Not connected. Orders stay on this device until you connect.')
+        : 'Connected mode needs the SplitPay Android app.';
+    }
+    if (card) card.style.display = connected ? '' : 'none';
+    if (connected) {
+      setValue('gw-url', _cfg.url);
+      setValue('gw-mid', _cfg.merchantId);
+      setValue('gw-key', '');
+    }
+  }
+
+  function gwSave() {
+    try {
+      Gateway.connect(getValue('gw-url'), getValue('gw-mid'), getValue('gw-key'));
+      toast('Connected');
+      haptic('medium');
+    } catch (err) {
+      toast(err.message, true);
+    }
+    loadConfig();
+  }
+
+  async function gwTest() {
+    if (!isConnected()) { toast('Save a connection first', true); return; }
+    try {
+      const profile = await Gateway.test();
+      toast('Connected · ' + (profile.accounts || []).length + ' accounts');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  async function gwDisconnect() {
+    const ok = window.appConfirm
+      ? await appConfirm('Disconnect gateway', 'Remove the saved URL and merchant key from this device?', 'Disconnect', 'Keep')
+      : confirm('Remove the saved gateway connection?');
+    if (!ok) return;
+    Gateway.disconnect();
+    toast('Disconnected');
+  }
+
+  async function gwCreateOrder() {
+    if (!isConnected()) { toast('Connect a gateway first', true); return; }
+    const r = Validator.amount(getValue('gw-amt'));
+    if (!r.ok) { _mShake('gw-amt'); toast(r.msg, true); return; }
+    const btn = $('gw-create-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+    try {
+      const order = await Gateway.createOrder(r.value, getValue('gw-note'));
+      _merchantOrder = order;
+      setValue('gw-amt', '');
+      setValue('gw-note', '');
+      renderMerchantOrder();
+      _mGo('m3');
+      _startPolling();
+      haptic('heavy');
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Create order QR'; }
+    }
+  }
+
+  function _statusLabel(status) {
+    return ({
+      PENDING: 'Not reported',
+      OBSERVED: 'Reported — alert only',
+      RECONCILED: 'Reconciled',
+      CREATED: 'Waiting for payment',
+      PARTIALLY_OBSERVED: 'Partially reported',
+      CANCELLED: 'Cancelled',
+    })[status] || status;
+  }
+
+  function renderMerchantOrder() {
+    const order = _merchantOrder;
+    if (!order) return;
+
+    let mat;
+    try { mat = _mQrMatrix(order.orderUri); }
+    catch (_) { toast('Could not draw the order QR', true); return; }
+    _mPaintQr($('gq-canvas'), mat, Math.max(4, Math.ceil(720 / (mat.n + 8))), 4);
+
+    setText('gq-name', (order.merchant && order.merchant.name) || 'Payment request');
+    setText('gq-sub', '₹' + Number(order.amount).toLocaleString('en-IN') + ' · ' +
+      order.parts.length + (order.parts.length > 1 ? ' parts' : ' part') + ' · ' + order.id);
+    setText('gq-note', order.note || 'Ask the customer to scan this with SplitPay.');
+    setText('gq-status', _statusLabel(order.status));
+
+    setHtml('gq-parts', order.parts.map(p => {
+      const tone = p.status === 'RECONCILED' ? 'var(--ok)' : p.status === 'OBSERVED' ? 'var(--warn, #b45309)' : 'var(--ink-mute, #666)';
+      return `<div class="macct sm">
+        <div class="macct-n">${p.partNo}</div>
+        <div class="macct-body">
+          <div class="macct-upi">₹${Number(p.amount).toLocaleString('en-IN')} → ${esc(p.accountVpa)}</div>
+          <div class="macct-tag" style="color:${tone};">${esc(_statusLabel(p.status))}${p.utr ? ' · UTR ' + esc(p.utr) : ''}${p.txnRef ? ' · Txn ' + esc(p.txnRef) : ''}</div>
+        </div>
+      </div>`;
+    }).join(''));
+
+    setText('gq-observed', 'Reported ₹' + Number(order.observedAmount).toLocaleString('en-IN') +
+      ' · Reconciled ₹' + Number(order.reconciledAmount).toLocaleString('en-IN'));
+  }
+
+  async function gwRefresh() {
+    if (!_merchantOrder) return;
+    try {
+      const fresh = await Gateway.fetchOrder(_merchantOrder.token);
+      if (fresh) { _merchantOrder = fresh; renderMerchantOrder(); }
+    } catch (_) { /* keep the last-known view */ }
+  }
+
+  function _startPolling() {
+    _stopPolling();
+    _pollTimer = setInterval(() => {
+      const onScreen = $('scm3') && $('scm3').classList.contains('active');
+      if (!onScreen || !_merchantOrder) return;
+      gwRefresh();
+    }, 4000);
+  }
+
+  function _stopPolling() {
+    if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+  }
+
+  function gwNewOrder() {
+    _stopPolling();
+    _merchantOrder = null;
+    merchantEdit();
+  }
+
+  async function gwCancelOrder() {
+    if (!_merchantOrder) return;
+    const ok = window.appConfirm
+      ? await appConfirm('Cancel order', 'Close this payment request? Parts already reconciled cannot be cancelled.', 'Cancel order', 'Keep')
+      : confirm('Cancel this order?');
+    if (!ok) return;
+    try {
+      _merchantOrder = await Gateway.cancelOrder(_merchantOrder.id);
+      renderMerchantOrder();
+      toast('Order cancelled');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  /** Parse "amount [utr]" (one per line) from a bank statement paste. */
+  function parseStatement(text) {
+    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!lines.length) throw new Error('Paste at least one statement line');
+    if (lines.length > 200) throw new Error('Too many statement lines');
+    return lines.map((line, i) => {
+      const tokens = line.split(/[,\s]+/).filter(Boolean);
+      const amountToken = tokens[0];
+      if (!/^\d{1,7}(\.\d{1,2})?$/.test(amountToken)) {
+        throw new Error('Line ' + (i + 1) + ': expected "amount [UTR]"');
+      }
+      let utr = '';
+      for (const token of tokens.slice(1)) {
+        if (/^\d{12}$/.test(token)) { utr = token; break; }
+      }
+      return { amountRupees: amountToken, utr: utr || undefined };
+    });
+  }
+
+  // ─── STATEMENT IMPORT ─────────────────────────────────────────────
+
+  let _statement = null;          // { csv } once a file is chosen
+
+  function _statementSource() {
+    if (_statement && _statement.csv) return { csv: _statement.csv };
+    return { entries: parseStatement(getValue('gq-reconcile')) };   // throws a readable message
+  }
+
+  function gwStatementFile(input) {
+    if (!isConnected()) { toast('Connect the gateway first', true); return; }
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      toast('That file is larger than 256 KB', true);
+      input.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      _statement = { csv: String(reader.result || '') };
+      setValue('gq-reconcile', '');
+      setText('gq-file-note', file.name + ' · ' + Math.max(1, Math.round(file.size / 1024)) + ' KB');
+      gwPreviewStatement();
+    };
+    reader.onerror = () => toast('Could not read that file', true);
+    reader.readAsText(file);
+  }
+
+  /** Editing the paste box means the chosen file is no longer the source. */
+  function gwStatementEdited() {
+    if (!_statement) return;
+    _statement = null;
+    setText('gq-file-note', 'Using the pasted lines.');
+    setHtml('gq-preview', '');
+    setText('gq-preview-summary', '');
+    const input = $('gq-csv');
+    if (input) input.value = '';
+    const btn = $('gq-commit-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Match parts'; }
+  }
+
+  function _previewRow(tone, title, detail) {
+    return '<div class="macct sm" style="border-color:' + tone + ';">' +
+      '<div class="macct-body">' +
+        '<div class="macct-upi" style="font-size:0.82rem;">' + title + '</div>' +
+        '<div class="macct-tag" style="color:' + tone + ';">' + detail + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function _rupeesPaise(paise) {
+    return '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+
+  function renderStatementPreview(result) {
+    const matched = result.matched || [];
+    const ambiguous = result.ambiguous || [];
+    const unmatched = result.unmatched || [];
+    const warnings = result.warnings || [];
+
+    const rows = [];
+    matched.forEach(m => rows.push(_previewRow('var(--ok)',
+      _rupeesPaise(m.amountPaise) + ' → part ' + m.partNo,
+      'will reconcile' + (m.utr ? ' · UTR ' + esc(m.utr) : ''))));
+    ambiguous.forEach(a => {
+      const candidates = a.candidates || [];
+      rows.push(_previewRow('var(--warn, #b45309)',
+        _rupeesPaise(a.amountPaise),
+        'ambiguous — parts ' + (candidates.length ? candidates.join(', ') : 'match by amount')));
+    });
+    unmatched.forEach(u => rows.push(_previewRow('var(--ink3)',
+      _rupeesPaise(u.amountPaise),
+      'no open part matches')));
+    warnings.forEach(w => rows.push(_previewRow('var(--warn, #b45309)',
+      'Line ' + esc(w.line), esc(w.message))));
+
+    setHtml('gq-preview', rows.join(''));
+    setText('gq-preview-summary', matched.length + ' will match · ' + ambiguous.length +
+      ' ambiguous · ' + unmatched.length + ' unmatched' +
+      (warnings.length ? ' · ' + warnings.length + ' unreadable' : ''));
+
+    const btn = $('gq-commit-btn');
+    if (btn) {
+      btn.disabled = matched.length === 0;
+      btn.textContent = matched.length
+        ? 'Match ' + matched.length + (matched.length === 1 ? ' part' : ' parts')
+        : 'Nothing to match';
+    }
+  }
+
+  async function gwPreviewStatement() {
+    if (!isConnected()) { toast('Connect the gateway first', true); return; }
+    if (!_merchantOrder) { toast('Open an order first', true); return; }
+    let source;
+    try { source = _statementSource(); }
+    catch (err) { toast(err.message, true); return; }
+
+    const btn = $('gq-preview-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Reading…'; }
+    try {
+      const result = await Gateway.reconcile(_merchantOrder.id, source, { dryRun: true });
+      renderStatementPreview(result);
+    } catch (err) {
+      toast(err.message, true);
+      setHtml('gq-preview', '');
+      setText('gq-preview-summary', '');
+      const commit = $('gq-commit-btn');
+      if (commit) commit.disabled = true;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Preview matches'; }
+    }
+  }
+
+  function _clearStatement() {
+    _statement = null;
+    setValue('gq-reconcile', '');
+    setText('gq-file-note', '');
+    setHtml('gq-preview', '');
+    setText('gq-preview-summary', '');
+    const input = $('gq-csv');
+    if (input) input.value = '';
+    const btn = $('gq-commit-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Match parts'; }
+  }
+
+  async function gwCommitStatement() {
+    if (!isConnected()) { toast('Connect the gateway first', true); return; }
+    if (!_merchantOrder) { toast('Open an order first', true); return; }
+    let source;
+    try { source = _statementSource(); }
+    catch (err) { toast(err.message, true); return; }
+
+    const btn = $('gq-commit-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Matching…'; }
+    try {
+      const result = await Gateway.reconcile(_merchantOrder.id, source, { dryRun: false });
+      _merchantOrder = result.order;
+      renderMerchantOrder();
+      _clearStatement();
+      const matched = (result.reconciled || []).length;
+      const ambiguous = (result.ambiguous || []).length;
+      toast('Reconciled ' + matched + (ambiguous ? ' · ' + ambiguous + ' ambiguous' : ''), !matched && !ambiguous);
+    } catch (err) {
+      toast(err.message, true);
+      if (btn) { btn.disabled = false; btn.textContent = 'Match parts'; }
+    }
+  }
+
+  // ─── BOOT ─────────────────────────────────────────────────────────
+
+  loadConfig();
+
+  return Object.freeze({
+    available, isConnected, config, loadConfig, connect, disconnect, test,
+    isOrderQr, attachToPayFlow, fetchOrder, claimPart, reportPart, observedCredit,
+    utrFor, isPlanLocked, _renderOrderLock, seedReported,
+    listOrders, renderOrderList, gwOpenOrders, gwLoadOrders, gwOpenOrder,
+    createOrder, merchantOrder, observePart, cancelOrder, reconcile,
+    renderMerchantOrder, gwSave, gwTest, gwDisconnect, gwCreateOrder,
+    gwRefresh, gwNewOrder, gwCancelOrder,
+    gwStatementFile, gwStatementEdited, gwPreviewStatement, gwCommitStatement, renderStatementPreview,
+    gwLoadHomeTotals,
+  });
+})();
+
+// ─── GLOBALS USED BY index.html MARKUP ─────────────────────────────
+function gwSave()        { return Gateway.gwSave(); }
+function gwTest()        { return Gateway.gwTest(); }
+function gwDisconnect()  { return Gateway.gwDisconnect(); }
+function gwCreateOrder() { return Gateway.gwCreateOrder(); }
+function gwRefresh()     { return Gateway.gwRefresh(); }
+function gwNewOrder()    { return Gateway.gwNewOrder(); }
+function gwCancelOrder() { return Gateway.gwCancelOrder(); }
+function gwStatementFile(input) { return Gateway.gwStatementFile(input); }
+function gwStatementEdited()    { return Gateway.gwStatementEdited(); }
+function gwPreviewStatement()   { return Gateway.gwPreviewStatement(); }
+function gwCommitStatement()    { return Gateway.gwCommitStatement(); }
+function gwOpenOrders()  { return Gateway.gwOpenOrders(); }
+function gwLoadHomeTotals(force) { return Gateway.gwLoadHomeTotals(force); }
+function gwLoadOrders()  { return Gateway.gwLoadOrders(); }
+function gwOpenOrder(id) { return Gateway.gwOpenOrder(id); }

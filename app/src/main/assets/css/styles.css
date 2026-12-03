@@ -1,6 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   SplitPay UI v3 — Complete visual overhaul
-   Ink & Paper aesthetic, elevated.
+   SplitPay UI v4 — Ink & Paper, refined.
+
+   v4 keeps v3's structure and only quiets it: rules drop from 1.5px to a
+   1.5px pen line, the comic-book 4px letterpress offsets become 1–2px
+   paper shadows, radii tighten, and the dot grid fades until it reads as
+   grain rather than pattern. Nothing here changes layout or behaviour.
 
    System:
      Tokens → Reset → Shell → Typography → Layout
@@ -60,19 +64,19 @@
    ──────────────────────────────────────────────────────────────────────── */
 :root {
   /* ── Surfaces (5-level depth hierarchy) ───────────────────────── */
-  --bg:     #F0EDE5;   /* page — warm parchment */
-  --surf:   #FAF8F2;   /* card face */
-  --surf2:  #EDE9DD;   /* input fill, secondary sections */
-  --surf3:  #E2DDCF;   /* hover / pressed surface */
-  --surf4:  #D4CEBD;   /* deep press, active chip */
-  --glass:  rgba(240,237,229,0.94);
+  --bg:     #F3F0E7;   /* page — warm parchment */
+  --surf:   #FBF9F3;   /* card face */
+  --surf2:  #EFEBE0;   /* input fill, secondary sections */
+  --surf3:  #E6E1D4;   /* hover / pressed surface */
+  --surf4:  #D9D3C2;   /* deep press, active chip */
+  --glass:  rgba(243,240,231,0.94);
 
   /* ── Ink (Typography & Borders) ───────────────────────────────── */
-  --ink:    #191D25;   /* primary — near-black */
+  --ink:    #17191E;   /* primary — India ink */
   --ink2:   #3B4455;   /* secondary */
-  --ink3:   #5C6577;   /* tertiary / placeholder */
-  --bdr:    #191D25;   /* border (same as ink for bold rule look) */
-  --bdr2:   #C8C2B0;   /* soft divider */
+  --ink3:   #5F6878;   /* tertiary / placeholder */
+  --bdr:    #23262D;   /* border — ink, but a hairline of it */
+  --bdr2:   #CFC9B8;   /* soft divider */
 
   /* ── Accent — Forest Green (used sparingly) ───────────────────── */
   --ok:        #1B5436;
@@ -110,11 +114,11 @@
   --warn-bg:   #FFF1D6;
   --warn-bdr:  #E4C080;
 
-  /* ── Shadows (offset = comic-book / letterpress look) ─────────── */
-  --shd:      4px 4px 0 var(--ink);
-  --shd-sm:   2px 2px 0 var(--ink);
-  --shd-pri:  4px 4px 0 var(--ok);
-  --shd-pri-sm: 2px 2px 0 var(--ok);
+  /* ── Shadows (a sheet lifted off the desk, not a sticker) ─────── */
+  --shd:      2px 2px 0 rgba(23,25,30,0.16);
+  --shd-sm:   1px 1px 0 rgba(23,25,30,0.14);
+  --shd-pri:  2px 2px 0 rgba(27,84,54,0.30);
+  --shd-pri-sm: 1px 1px 0 rgba(27,84,54,0.26);
   --shd-none: 0 0 0 transparent;
 
   /* ── Motion tokens ────────────────────────────────────────────── */
@@ -125,16 +129,16 @@
   --t-mid:  240ms;
   --t-slow: 400ms;
 
-  /* ── Geometry ──────────────────────────────────────────────────── */
-  --r-xs: 3px;
-  --r-sm: 6px;
-  --r:    10px;
-  --r-lg: 16px;
-  --r-xl: 22px;
+  /* ── Geometry (paper edges are barely rounded) ─────────────────── */
+  --r-xs: 2px;
+  --r-sm: 4px;
+  --r:    8px;
+  --r-lg: 11px;
+  --r-xl: 14px;
 
-  /* ── Dot-grid background ──────────────────────────────────────── */
-  --bg-grid: radial-gradient(circle, #C8C2B0 1px, transparent 1px);
-  --bg-grid-size: 24px 24px;
+  /* ── Dot-grid background (faint enough to read as grain) ──────── */
+  --bg-grid: radial-gradient(circle, rgba(120,112,96,0.20) 1px, transparent 1px);
+  --bg-grid-size: 26px 26px;
 }
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -202,12 +206,12 @@ body {
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   padding: 10px 18px;
   display: flex; align-items: center; justify-content: space-between;
-  border-bottom: 2.5px solid var(--bdr);
+  border-bottom: 1.5px solid var(--bdr);
 }
 .logo {
   display: flex; align-items: center; gap: 10px;
-  font-weight: 700; font-size: 1.35rem; color: var(--ink);
-  font-style: italic; letter-spacing: -0.02em; line-height: 1;
+  font-weight: 600; font-size: 1.22rem; color: var(--ink);
+  font-style: italic; letter-spacing: -0.005em; line-height: 1;
 }
 /* FIX (rebrand): the #ic-logo symbol now carries its own charcoal
    badge artwork (echoing the launcher icon), so the container is a
@@ -220,7 +224,7 @@ body {
 }
 .theme-btn {
   width: 40px; height: 40px;
-  background: var(--surf2); border: 2.5px solid var(--bdr);
+  background: var(--surf2); border: 1.5px solid var(--bdr);
   border-radius: var(--r-sm); color: var(--ink);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: transform var(--t-fast) var(--ease-o),
@@ -235,7 +239,7 @@ body {
 .stepbar {
   flex: 0 0 auto;
   background: var(--surf);
-  border-bottom: 2.5px solid var(--bdr);
+  border-bottom: 1.5px solid var(--bdr);
   padding: 10px 20px;
   display: flex; align-items: center;
 }
@@ -245,7 +249,7 @@ body {
 }
 .sd .circ {
   width: 30px; height: 30px; border-radius: var(--r-sm);
-  border: 2.5px solid var(--bdr2);
+  border: 1.5px solid var(--bdr2);
   background: var(--surf2);
   display: flex; align-items: center; justify-content: center;
   font-family: 'Space Mono', monospace; font-size: 0.8rem; font-weight: 700;
@@ -274,7 +278,7 @@ body {
 .sd.act  .slbl { color: var(--ink); }
 .sd.done .slbl { color: var(--ok); }
 .sline {
-  flex: 1; height: 2.5px; background: var(--bdr2);
+  flex: 1; height: 1.5px; background: var(--bdr2);
   align-self: flex-start; margin-top: 26px;
   transition: background var(--t-mid), transform var(--t-mid);
 }
@@ -310,17 +314,17 @@ body {
 .card {
   background: var(--surf);
   border-radius: var(--r-lg);
-  padding: 22px;
+  padding: 20px;
   box-shadow: var(--shd);
-  border: 2.5px solid var(--bdr);
-  margin-bottom: 18px;
+  border: 1.5px solid var(--bdr);
+  margin-bottom: 16px;
   contain: layout style;
 }
 .ch {
   font-weight: 700; font-size: 1.1rem; margin-bottom: 18px;
   color: var(--ink); display: flex; align-items: center; gap: 9px;
-  padding-bottom: 14px;
-  border-bottom: 2px dashed var(--bdr2);
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--bdr2);
   letter-spacing: -0.01em;
 }
 
@@ -338,7 +342,7 @@ input[type=text],
 input[type=number],
 input[type=tel] {
   width: 100%; padding: 15px 16px;
-  border: 2.5px solid var(--bdr2);
+  border: 1.5px solid var(--bdr2);
   border-radius: var(--r-sm);
   font-size: 1.05rem; font-weight: 700;
   font-family: 'Space Mono', monospace;
@@ -376,7 +380,7 @@ input:focus {
 .bigamt input {
   font-size: 2.8rem; font-weight: 700; text-align: right;
   padding: 22px 20px 22px 64px; border-radius: var(--r);
-  border-width: 2.5px; letter-spacing: -0.04em;
+  border-width: 1.5px; letter-spacing: -0.04em;
 }
 .bigamt input:focus ~ .pfx,
 .bigamt:focus-within .pfx { color: var(--ink); }
@@ -397,7 +401,7 @@ input:focus {
    ──────────────────────────────────────────────────────────────────────── */
 .payee-badge {
   display: flex; align-items: center; gap: 14px;
-  background: var(--surf); border: 2.5px solid var(--bdr);
+  background: var(--surf); border: 1.5px solid var(--bdr);
   border-radius: var(--r-lg); padding: 16px 18px; margin-bottom: 18px;
   box-shadow: var(--shd);
 }
@@ -407,7 +411,7 @@ input:focus {
   font-size: 1.5rem; font-weight: 700;
   font-family: 'Space Mono', monospace; flex-shrink: 0;
   background: linear-gradient(135deg, var(--ink) 0%, var(--ink2) 100%);
-  color: var(--bg); border: 2.5px solid var(--bdr);
+  color: var(--bg); border: 1.5px solid var(--bdr);
 }
 .pb-name {
   font-weight: 700; font-size: 1.15rem; line-height: 1.2;
@@ -426,7 +430,7 @@ input:focus {
 .tabs {
   display: flex; gap: 6px;
   background: var(--surf2); padding: 5px;
-  border-radius: var(--r-sm); border: 2.5px solid var(--bdr); margin-bottom: 18px;
+  border-radius: var(--r-sm); border: 1.5px solid var(--bdr); margin-bottom: 18px;
 }
 .tab {
   flex: 1; padding: 12px 8px;
@@ -448,7 +452,7 @@ input:focus {
 .chips { display: flex; gap: 10px; margin-top: 14px; }
 .chip {
   flex: 1; padding: 13px 6px; text-align: center; cursor: pointer;
-  border: 2.5px solid var(--bdr2); border-radius: var(--r-sm);
+  border: 1.5px solid var(--bdr2); border-radius: var(--r-sm);
   font-size: 0.95rem; font-weight: 700; color: var(--ink3);
   background: var(--surf2); font-family: 'Space Mono', monospace;
   transition: transform var(--t-fast) var(--ease-o),
@@ -471,14 +475,14 @@ input:focus {
   flex: 0 0 auto; padding: 12px 18px;
   background: var(--glass);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  border-top: 2.5px solid var(--bdr); z-index: 200;
+  border-top: 1.5px solid var(--bdr); z-index: 200;
   display: flex; gap: 10px;
 }
 .btn {
   display: inline-flex; align-items: center; justify-content: center;
   gap: 8px; padding: 14px 22px; border-radius: var(--r-sm);
   font-size: 1.05rem; font-weight: 700; font-family: inherit;
-  cursor: pointer; border: 2.5px solid var(--bdr);
+  cursor: pointer; border: 1.5px solid var(--bdr);
   background: var(--surf); color: var(--ink);
   box-shadow: var(--shd); text-decoration: none;
   white-space: nowrap; letter-spacing: -0.01em;
@@ -498,7 +502,7 @@ input:focus {
   background: var(--surf); color: var(--ink);
   border-color: var(--bdr); box-shadow: var(--shd);
 }
-.btn-pri:active { transform: translate(4px,4px); box-shadow: var(--shd-none); }
+.btn-pri:active { transform: translate(1px,1px); box-shadow: var(--shd-none); }
 .btn-pri:hover { background: var(--surf2); }
 
 /* Ghost / secondary */
@@ -507,7 +511,7 @@ input:focus {
 .btn-ghost:active { transform: translate(2px,2px); box-shadow: var(--shd-none); }
 
 /* Default active */
-.btn:active { transform: translate(4px,4px); box-shadow: var(--shd-none); }
+.btn:active { transform: translate(1px,1px); box-shadow: var(--shd-none); }
 
 /* ────────────────────────────────────────────────────────────────────────
    12. INFO ROW (step 1)
@@ -527,7 +531,7 @@ input:focus {
 .split-ctrl {
   display: flex; align-items: center; justify-content: space-between;
   background: var(--surf2); padding: 14px 16px;
-  border-radius: var(--r-sm); border: 2.5px solid var(--bdr2);
+  border-radius: var(--r-sm); border: 1.5px solid var(--bdr2);
   margin-bottom: 16px;
 }
 .sc-label  { font-weight: 700; font-size: 1.05rem; }
@@ -535,7 +539,7 @@ input:focus {
 .sc-btns {
   display: flex; align-items: center; gap: 12px;
   background: var(--surf); padding: 5px; border-radius: var(--r-xs);
-  border: 2.5px solid var(--bdr); box-shadow: var(--shd-sm);
+  border: 1.5px solid var(--bdr); box-shadow: var(--shd-sm);
 }
 .sc-btn {
   width: 36px; height: 36px; border-radius: var(--r-xs);
@@ -555,7 +559,7 @@ input:focus {
 .split-toggle {
   display: flex; gap: 6px;
   background: var(--surf2); padding: 5px;
-  border-radius: var(--r-sm); border: 2.5px solid var(--bdr); margin-bottom: 16px;
+  border-radius: var(--r-sm); border: 1.5px solid var(--bdr); margin-bottom: 16px;
 }
 .stog {
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px;
@@ -617,7 +621,7 @@ input:focus {
    ──────────────────────────────────────────────────────────────────────── */
 .modegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
 .modec {
-  border: 2.5px solid var(--bdr2); border-radius: var(--r-lg);
+  border: 1.5px solid var(--bdr2); border-radius: var(--r-lg);
   padding: 18px 14px; cursor: pointer; text-align: center;
   background: var(--surf);
   transition: background-color var(--t-mid) var(--spring),
@@ -649,7 +653,7 @@ input:focus {
 .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
 .sw-track {
   position: absolute; inset: 0;
-  background: var(--surf3); border: 2.5px solid var(--bdr2);
+  background: var(--surf3); border: 1.5px solid var(--bdr2);
   border-radius: 15px;
   transition: background-color var(--t-mid) var(--spring),
               border-color var(--t-mid) var(--spring);
@@ -668,7 +672,7 @@ input:focus {
    ──────────────────────────────────────────────────────────────────────── */
 .progrow {
   background: var(--surf); border-radius: var(--r-lg); padding: 20px;
-  margin-bottom: 16px; border: 2.5px solid var(--bdr); box-shadow: var(--shd);
+  margin-bottom: 16px; border: 1.5px solid var(--bdr); box-shadow: var(--shd);
 }
 .progtop {
   display: flex; justify-content: space-between; align-items: center;
@@ -707,7 +711,7 @@ input:focus {
   background: var(--surf); color: var(--ink);
   border-radius: var(--r-lg); padding: 36px 22px; text-align: center;
   margin-bottom: 16px; box-shadow: var(--shd);
-  border: 2.5px solid var(--bdr);
+  border: 1.5px solid var(--bdr);
 }
 .ppart {
   display: inline-block;
@@ -737,7 +741,7 @@ input:focus {
   border-radius: var(--r-sm); padding: 22px 20px;
   font-size: 1.2rem; font-weight: 700; font-family: inherit;
   text-decoration: none; width: 100%;
-  border: 2.5px solid var(--ink);
+  border: 1.5px solid var(--ink);
   cursor: pointer; letter-spacing: -0.01em;
   box-shadow: var(--shd-pri);
   animation: ctaPulse 2.4s ease-in-out infinite;
@@ -770,7 +774,7 @@ input:focus {
 .turbo-state {
   background: var(--ink); color: var(--bg);
   border-radius: var(--r-lg); padding: 40px 22px; text-align: center;
-  margin-bottom: 16px; border: 2.5px solid var(--bdr);
+  margin-bottom: 16px; border: 1.5px solid var(--bdr);
   box-shadow: var(--shd-pri);
 }
 .ts-title { font-weight: 700; font-size: 1.5rem; margin-bottom: 10px; font-family: 'Space Mono', monospace; }
@@ -792,7 +796,7 @@ input:focus {
 .cdcard {
   background: var(--surf); border-radius: var(--r-lg);
   padding: 40px 22px; text-align: center; margin-bottom: 16px;
-  border: 2.5px dashed var(--bdr2);
+  border: 1.5px dashed var(--bdr2);
 }
 @keyframes cdTick { 0% { transform: scale(1.15) } 100% { transform: scale(1) } }
 .cdnum {
@@ -812,7 +816,7 @@ input:focus {
 @keyframes miIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
 .mi {
   display: flex; align-items: center; gap: 12px; padding: 14px 16px;
-  border: 2.5px solid var(--bdr2); border-radius: var(--r-sm);
+  border: 1.5px solid var(--bdr2); border-radius: var(--r-sm);
   background: var(--surf); flex-shrink: 0;
   transition: border-color var(--t-mid), background var(--t-mid);
   animation: miIn var(--t-mid) var(--spring) both;
@@ -876,7 +880,7 @@ input:focus {
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   width: 100%; max-width: 500px; margin: 0 auto;
   padding: 24px 22px 44px;
-  border-top: 3px solid var(--bdr);
+  border-top: 2px solid var(--bdr);
   box-shadow: 0 -8px 32px rgba(0,0,0,0.25);
   animation: sheetUp var(--t-slow) var(--spring);
   will-change: transform;
@@ -894,7 +898,7 @@ input:focus {
 .qr-sheet { text-align: center; }
 .qr-sheet #qr-box {
   display: inline-block; padding: 18px; background: #fff;
-  border: 2.5px solid var(--bdr); border-radius: var(--r);
+  border: 1.5px solid var(--bdr); border-radius: var(--r);
   margin-bottom: 18px; box-shadow: var(--shd);
 }
 .qr-help { margin: 0 0 14px; }
@@ -996,7 +1000,7 @@ input:focus {
 .donecard {
   background: var(--surf); border-radius: var(--r-xl);
   padding: 44px 22px; text-align: center;
-  box-shadow: var(--shd); border: 2.5px solid var(--bdr);
+  box-shadow: var(--shd); border: 1.5px solid var(--bdr);
 }
 
 /* Animated check ring */
@@ -1007,7 +1011,7 @@ input:focus {
 }
 .done-icon {
   width: 80px; height: 80px; margin: 0 auto 20px;
-  background: var(--ok-bg); border: 2.5px solid var(--ok-bdr);
+  background: var(--ok-bg); border: 1.5px solid var(--ok-bdr);
   border-radius: 50%; display: flex; align-items: center; justify-content: center;
   color: var(--ok); animation: popIn 0.5s var(--spring) both;
 }
@@ -1022,7 +1026,7 @@ input:focus {
 .dstat {
   background: var(--surf2); border-radius: var(--r-sm);
   padding: 18px 14px; text-align: center; flex: 1;
-  border: 2.5px solid var(--bdr); box-shadow: var(--shd-sm);
+  border: 1.5px solid var(--bdr); box-shadow: var(--shd-sm);
 }
 .dstat .v {
   font-family: 'Space Mono', monospace; font-weight: 700;
@@ -1035,7 +1039,7 @@ input:focus {
 }
 
 .savings-card {
-  background: var(--ok-bg); border: 2.5px solid var(--ok-bdr);
+  background: var(--ok-bg); border: 1.5px solid var(--ok-bdr);
   border-radius: var(--r-sm); padding: 20px 18px; margin-bottom: 24px;
   box-shadow: var(--shd-pri); transform: translate(-2px,-2px);
 }
@@ -1067,7 +1071,7 @@ input:focus {
   font-size: 1rem; font-weight: 700;
   z-index: 1000; box-shadow: var(--shd-pri);
   display: flex; align-items: center; gap: 14px;
-  border: 2.5px solid var(--bdr);
+  border: 1.5px solid var(--bdr);
   font-family: 'Space Mono', monospace;
   pointer-events: none;
   transform: translateY(-110%) scale(0.96); opacity: 0;
@@ -1093,14 +1097,14 @@ input:focus {
   transition: opacity var(--t-fast) var(--ease-o);
 }
 .toast-act:active { opacity: 0.6; }
-.toast-act:focus-visible { outline: 3px solid var(--ok-mid); outline-offset: 2px; }
+.toast-act:focus-visible { outline: 2px solid var(--ok-mid); outline-offset: 2px; }
 
 /* ────────────────────────────────────────────────────────────────────────
    24. UPI HISTORY AUTOCOMPLETE
    ──────────────────────────────────────────────────────────────────────── */
 .upi-hist {
   position: absolute; top: calc(100% + 5px); left: 0; right: 0;
-  background: var(--surf); border: 2.5px solid var(--bdr);
+  background: var(--surf); border: 1.5px solid var(--bdr);
   border-radius: var(--r); box-shadow: var(--shd);
   z-index: 400; overflow: hidden;
   animation: fadeUp 0.2s var(--spring);
@@ -1145,18 +1149,18 @@ input:focus {
 /* Two separate, valid rules. (The original was one malformed rule —
    `selector, @media {…}` — which browsers discard, so dark mode never applied.) */
 :root[data-theme="dark"] {
-  --bg:     #15181E;
-  --surf:   #1D2129;
-  --surf2:  #252B34;
-  --surf3:  #2E3642;
-  --surf4:  #38424F;
-  --glass:  rgba(21,24,30,0.94);
+  --bg:     #14161A;
+  --surf:   #1C1F25;
+  --surf2:  #23272E;
+  --surf3:  #2B3038;
+  --surf4:  #343A44;
+  --glass:  rgba(20,22,26,0.94);
 
-  --ink:    #E2DDD1;
-  --ink2:   #A6B0BE;
-  --ink3:   #8B96A0;
-  --bdr:    #E2DDD1;
-  --bdr2:   #323B46;
+  --ink:    #E6E1D6;
+  --ink2:   #A9B3C0;
+  --ink3:   #8D98A3;
+  --bdr:    #C9C3B6;
+  --bdr2:   #333A44;
 
   --ok:         #6ABEAB;
   --ok-mid:     #4FA090;
@@ -1177,26 +1181,28 @@ input:focus {
   --warn-bg:    #231B00;
   --warn-bdr:   #4A3800;
 
-  --shd-pri: 4px 4px 0 #6ABEAB;
-  --shd-pri-sm: 2px 2px 0 #6ABEAB;
+  --shd:      2px 2px 0 rgba(0,0,0,0.45);
+  --shd-sm:   1px 1px 0 rgba(0,0,0,0.40);
+  --shd-pri:  2px 2px 0 rgba(106,190,171,0.35);
+  --shd-pri-sm: 1px 1px 0 rgba(106,190,171,0.30);
 
-  --bg-grid: radial-gradient(circle, #252B34 1px, transparent 1px);
+  --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-  --bg:     #15181E;
-  --surf:   #1D2129;
-  --surf2:  #252B34;
-  --surf3:  #2E3642;
-  --surf4:  #38424F;
-  --glass:  rgba(21,24,30,0.94);
+  --bg:     #14161A;
+  --surf:   #1C1F25;
+  --surf2:  #23272E;
+  --surf3:  #2B3038;
+  --surf4:  #343A44;
+  --glass:  rgba(20,22,26,0.94);
 
-  --ink:    #E2DDD1;
-  --ink2:   #A6B0BE;
-  --ink3:   #8B96A0;
-  --bdr:    #E2DDD1;
-  --bdr2:   #323B46;
+  --ink:    #E6E1D6;
+  --ink2:   #A9B3C0;
+  --ink3:   #8D98A3;
+  --bdr:    #C9C3B6;
+  --bdr2:   #333A44;
 
   --ok:         #6ABEAB;
   --ok-mid:     #4FA090;
@@ -1216,10 +1222,12 @@ input:focus {
   --warn-bg:    #231B00;
   --warn-bdr:   #4A3800;
 
-  --shd-pri: 4px 4px 0 #6ABEAB;
-  --shd-pri-sm: 2px 2px 0 #6ABEAB;
+  --shd:      2px 2px 0 rgba(0,0,0,0.45);
+  --shd-sm:   1px 1px 0 rgba(0,0,0,0.40);
+  --shd-pri:  2px 2px 0 rgba(106,190,171,0.35);
+  --shd-pri-sm: 1px 1px 0 rgba(106,190,171,0.30);
 
-  --bg-grid: radial-gradient(circle, #252B34 1px, transparent 1px);
+  --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
   }
 }
 
@@ -1229,7 +1237,7 @@ input:focus {
 .modebar {
   flex: 0 0 auto; display: flex; gap: 8px;
   padding: 8px 18px; background: var(--surf);
-  border-bottom: 2.5px solid var(--bdr);
+  border-bottom: 1.5px solid var(--bdr);
 }
 .mb {
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -1404,6 +1412,41 @@ input:disabled { opacity: 0.55; }
 .m-hint.warn { margin-top: 8px; color: var(--warn); font-style: normal; }
 .m-hint b { color: var(--ink2); }
 
+/* ─── Merchant orders (m4) ────────────────────────────────────── */
+.m-stat-cap {
+  margin: 0 0 8px; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--ink3);
+}
+.m-strip { display: flex; gap: 8px; }
+.m-stat {
+  flex: 1; min-width: 0; padding: 10px 8px; text-align: center;
+  border: 2px solid var(--bdr2); border-radius: var(--r-sm); background: var(--surf2);
+}
+.m-stat-v { font-family: 'Space Mono', monospace; font-size: 0.95rem; font-weight: 700; }
+.m-stat-l {
+  margin-top: 3px; font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--ink3);
+}
+.ord-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px;
+  text-align: left; cursor: pointer; color: var(--ink);
+  font-family: inherit; font-size: 0.9rem;
+  border: 2px solid var(--bdr2); border-radius: var(--r-sm); background: var(--surf);
+  animation: fadeUp var(--t-mid) var(--spring) both;
+  transition: border-color var(--t-fast), transform var(--t-fast);
+}
+.ord-row:active { border-color: var(--ink); transform: scale(0.99); }
+.ord-row-main { flex: 1; min-width: 0; }
+.ord-row-amt { font-family: 'Space Mono', monospace; font-weight: 700; font-size: 0.95rem; }
+.ord-row-sub {
+  margin-top: 2px; font-size: 0.75rem; color: var(--ink3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ord-row-side {
+  flex-shrink: 0; max-width: 40%; font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; text-align: right; font-family: 'Space Mono', monospace;
+}
+
 /* QR screen */
 .qrcard { text-align: center; padding: 20px 14px; }
 .qr-name { font-weight: 700; font-size: 1.35rem; line-height: 1.2; word-break: break-word; }
@@ -1411,7 +1454,7 @@ input:disabled { opacity: 0.55; }
 .qrbox {
   display: block; width: min(100%, 420px); margin: 0 auto;
   padding: 4px; background: #ffffff;              /* QR needs light bg in every theme */
-  border: 2.5px solid var(--bdr); border-radius: var(--r); box-shadow: var(--shd);
+  border: 1.5px solid var(--bdr); border-radius: var(--r); box-shadow: var(--shd);
 }
 .qrbox canvas { display: block; width: 100%; height: auto; }
 .qr-note { margin-top: 20px; padding: 0 8px; font-size: 0.88rem; font-style: italic; line-height: 1.5; color: var(--ink3); }
@@ -1444,7 +1487,7 @@ input:disabled { opacity: 0.55; }
   padding: 16px 18px;
   padding-top: calc(16px + env(safe-area-inset-top, 0px));
   background: var(--surf);
-  border-bottom: 2.5px solid var(--bdr);
+  border-bottom: 1.5px solid var(--bdr);
   flex-shrink: 0;
 }
 .dash-title { font-weight: 700; font-size: 1.25rem; }
@@ -1499,7 +1542,7 @@ input:disabled { opacity: 0.55; }
 .upa:active { transform: translate(1px,1px); }
 .upa-radio {
   width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
-  border: 2.5px solid var(--ink2); background: var(--surf);
+  border: 1.5px solid var(--ink2); background: var(--surf);
   position: relative;
 }
 .upa-radio.on { border-color: var(--ok); background: var(--ok-bg); }
@@ -1520,7 +1563,7 @@ input:disabled { opacity: 0.55; }
 
 .dash-tabs {
   display: flex; gap: 8px; padding: 12px 18px;
-  background: var(--surf); border-bottom: 2.5px solid var(--bdr);
+  background: var(--surf); border-bottom: 1.5px solid var(--bdr);
   flex-shrink: 0;
 }
 .dt {
@@ -1539,7 +1582,7 @@ input:disabled { opacity: 0.55; }
 .dash-search {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 18px; background: var(--surf);
-  border-bottom: 2.5px solid var(--bdr); flex-shrink: 0;
+  border-bottom: 1.5px solid var(--bdr); flex-shrink: 0;
 }
 .ds-ic { display: flex; color: var(--ink3); flex-shrink: 0; cursor: pointer; }
 .ds-input {
@@ -1642,7 +1685,7 @@ summary:focus-visible,
 [role="radio"]:focus-visible,
 [role="tab"]:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid var(--ok-mid);
+  outline: 2px solid var(--ok-mid);
   outline-offset: 2px;
 }
 /* Radio-card style controls (mode/account pickers) sit on a colored
@@ -1724,7 +1767,7 @@ summary:focus-visible,
   font-size: 0.84rem; font-weight: 600;
   background: none; border: none;
   color: var(--ink3); cursor: pointer;
-  border-bottom: 2.5px solid transparent;
+  border-bottom: 1.5px solid transparent;
   margin-bottom: -1.5px;
   transition: color .18s, border-color .18s;
   border-radius: 0;
@@ -2019,3 +2062,18 @@ details[open] .faq-q { color: var(--accent); }
 
 /* ── topbar spacing fix ─────────────────────────────────────────── */
 .topbar { gap: 8px; }
+
+/* ── unfinished-run banner (WS-3) ───────────────────────────────── */
+.resume-banner {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 14px 16px; margin-bottom: 14px;
+  background: var(--card); color: var(--ink1);
+  border: 1.5px solid var(--warn, #b45309); border-radius: var(--r);
+}
+.resume-banner .rb-body { flex: 1 1 180px; }
+.resume-banner .rb-title { font-weight: 700; font-size: 0.95rem; }
+.resume-banner .rb-sub {
+  margin-top: 2px; font-size: 0.82rem; color: var(--ink2, #596273);
+}
+.resume-banner .rb-actions { display: flex; gap: 8px; }
+
