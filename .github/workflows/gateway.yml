@@ -124,6 +124,7 @@ jobs:
           for candidate in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
             if [ -x "$candidate" ]; then
               echo "CHROME_PATH=$candidate" >> "$GITHUB_ENV"
+              export CHROME_PATH="$candidate"
               break
             fi
           done
