@@ -1408,6 +1408,18 @@ input:disabled { opacity: 0.55; }
 .macct.sm .macct-n { width: 24px; height: 24px; font-size: 0.72rem; }
 .macct.sm .macct-upi { font-size: 0.84rem; }
 
+/* ─── Payment slots (m3) ──────────────────────────────────────── */
+.slot-row { align-items: flex-start; flex-wrap: wrap; row-gap: 8px; }
+/* Own line: on a phone the buttons would otherwise squeeze the UPI ID
+   into a one-character column. */
+.slot-actions { display: flex; gap: 6px; flex-basis: 100%; justify-content: flex-end; }
+.slot-btn {
+  padding: 8px 10px; font-size: 0.64rem; letter-spacing: 0.04em;
+  font-family: 'Space Mono', monospace; text-transform: uppercase; white-space: nowrap;
+}
+.slot-clock { font-variant-numeric: tabular-nums; }
+.slot-clock.due { color: var(--err); }
+
 .m-hint { margin-top: 14px; font-size: 0.82rem; font-style: italic; line-height: 1.5; color: var(--ink3); }
 .m-hint.warn { margin-top: 8px; color: var(--warn); font-style: normal; }
 .m-hint b { color: var(--ink2); }

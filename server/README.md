@@ -207,9 +207,14 @@ INITIATED ──slot free──▶ ACTIVE ──payer says paid──▶ PROCESS
 - `OBSERVED_SUCCESS` means an alert confirmed the attempt. It is **not**
   settlement: sessions never write to `parts`, and only statement
   reconciliation can mark a part `RECONCILED`.
-- The Android app's connected-mode screens do not create sessions yet — they
-  still launch parts directly. The session routes are the gateway-side queue
-  that the console and API clients can use today.
+- The Android app drives this queue from the order screen's **Payment slots**
+  block (see [`APP.md`](../APP.md#using-payment-slots)): **Start slot** posts
+  `POST /orders/:id/sessions`, **Customer paid** posts `/paid`, **Cancel** posts
+  `/cancel`, and a bank alert on the part posts `/observed`. A slot is optional —
+  a part can still be paid without one, and nothing here needs a session to
+  honour the plan. The app never sends a clock: it renders `expiresAt` /
+  `processingExpiresAt` and re-reads the order when one runs out. Cancelling a
+  request closes its open slots so the account is freed immediately.
 
 ## Webhooks
 
@@ -369,7 +374,8 @@ npm run e2e           # boots src/index.js against a temp SQLite file with a loc
 npm run e2e:browser   # serves the WebView assets and drives them plus the console in
                       # headless Chrome over CDP, with no Playwright dependency. Skips
                       # when no Chrome/Edge is found; set CHROME_PATH to point at one
-                      # (8 checks, including "no page errors").
+                      # (10 checks, including the in-app slot guide, the slot
+                      # countdown and "no page errors").
 npm run e2e:visual    # screenshots the four main screens (pay plan, receive, console
                       # orders, payer receipt) and compares them with the committed
                       # PNGs in scripts/visual-baselines/; >2% changed pixels fails.

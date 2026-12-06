@@ -365,6 +365,79 @@ try {
     return 'file picker + preview wired';
   });
 
+  await step('the in-app guide documents how to use payment slots', async () => {
+    const guide = await cdp.eval(`(() => {
+      openAbout();
+      aboutTab('how');
+      const text = document.getElementById('ap-how').innerText;
+      closeAbout();
+      return text;
+    })()`);
+    assert.match(guide, /Payment slots \(Connected mode\)/);
+    assert.match(guide, /Queued behind the active slot/);
+    assert.match(guide, /5-minute clock/);
+    assert.match(guide, /only matching\s+a bank statement marks a part/i);
+    return 'guide present';
+  });
+
+  await step('the live order screen paints slots with a ticking countdown', async () => {
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${appPort}/index.html` });
+    await cdp.waitFor('typeof Gateway !== "undefined"', 'app globals');
+
+    // A fake native bridge, so connected mode works without HTTPS. The
+    // gateway's own session routes are covered by the live end-to-end suite.
+    await cdp.eval(`(() => {
+      const token = 'a'.repeat(32);
+      const order = {
+        id: 'ord_0123456789abcdef', token, status: 'CREATED', amountPaise: 499800,
+        amount: '4998.00', note: 'Slots', merchant: { id: 'abcdefabcdef', name: 'Browser Traders' },
+        primaryAccount: 'browser@bank', accounts: ['browser@bank'],
+        orderUri: 'upi://pay?pa=browser@bank&pn=Browser%20Traders&cu=INR&spl=' + token,
+        parts: [
+          { partNo: 1, amountPaise: 249900, amount: '2499.00', accountVpa: 'browser@bank', status: 'PENDING' },
+          { partNo: 2, amountPaise: 249900, amount: '2499.00', accountVpa: 'browser@bank', status: 'PENDING' },
+        ],
+        observedAmount: '0.00', reconciledAmount: '0.00',
+      };
+      const sessions = [{
+        id: 'ses_11111111-1111-1111-1111-111111111111', orderId: order.id, partNo: 1,
+        accountVpa: 'browser@bank', amountPaise: 249900, amount: '2499.00', status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 300000).toISOString(), processingExpiresAt: null,
+      }];
+      window.SplitPayGateway = {
+        gatewayConfig: () => JSON.stringify({
+          url: 'https://gw.example.com', merchantId: 'abcdefabcdef', connected: true,
+        }),
+        gatewayFetchOrder: id => setTimeout(() =>
+          window.onGatewayResult(id, true, 200, JSON.stringify(order)), 0),
+        gatewayListSessions: id => setTimeout(() =>
+          window.onGatewayResult(id, true, 200, JSON.stringify({ sessions })), 0),
+      };
+      Gateway.loadConfig();
+      Gateway.renderOrderList([order]);
+      Gateway.gwOpenOrder(order.id);
+      return true;
+    })()`);
+
+    await cdp.waitFor('document.querySelectorAll("#gq-slots .slot-row").length === 2', 'slot rows');
+    const before = await cdp.eval(`({
+      onScreen: document.getElementById('scm3').classList.contains('active'),
+      count: document.getElementById('gq-slot-count').textContent,
+      active: document.querySelector('#gq-slots .slot-clock').textContent,
+      start: document.getElementById('gq-slots').innerHTML.includes('gwStartSlot(2)'),
+    })`);
+    assert.equal(before.onScreen, true, 'the live order screen is on');
+    assert.equal(before.count, '1 open');
+    assert.match(before.active, /^[0-9]:[0-9]{2} left$/);
+    assert.equal(before.start, true, 'the part without a session offers a start button');
+
+    // The clock is painted by a 1-second ticker; it must actually move.
+    await new Promise(r => setTimeout(r, 1200));
+    const after = await cdp.eval('document.querySelector("#gq-slots .slot-clock").textContent');
+    assert.notEqual(after, before.active, 'the countdown ticks');
+    return 'slots + countdown';
+  });
+
   await step('the console login page loads and accepts the token', async () => {
     await cdp.send('Page.navigate', { url: `${base}/admin` });
     await cdp.waitFor('document.querySelector("#token")', 'login form');

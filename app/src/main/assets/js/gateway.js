@@ -115,6 +115,8 @@ const Gateway = (() => {
     if (bridge) bridge.gatewayClearConfig();
     _cfg = { url: '', merchantId: '', connected: false };
     _merchantOrder = null;
+    _sessions = [];
+    _sessionsAt = 0;
     _stopPolling();
     _renderConnectState();
     return config();
@@ -279,7 +281,9 @@ const Gateway = (() => {
     if (isConnected() && order && Array.isArray(order.parts)) {
       const part = order.parts.find(p => p.status === 'PENDING' && p.amountPaise / 100 === rupees);
       if (part) {
-        observePart(order.id, part.partNo, utr).then(renderMerchantOrder).catch(() => {});
+        observePart(order.id, part.partNo, utr)
+          .then(() => { renderMerchantOrder(); return _observeSlot(part.partNo); })
+          .catch(() => {});
         return;
       }
     }
@@ -469,6 +473,8 @@ const Gateway = (() => {
     const picked = _orders.find(o => o.id === id);
     if (!picked) return;
     _merchantOrder = picked;
+    _sessions = [];
+    _sessionsAt = 0;
     renderMerchantOrder();
     _mGo('m3');
     _startPolling();
@@ -503,6 +509,237 @@ const Gateway = (() => {
   }
 
   function merchantOrder() { return _merchantOrder; }
+
+  // ─── MERCHANT: PAYMENT SLOTS (YouPI Phase 1) ─────────────────────
+  //
+  // One receiving account can hold exactly one open session, so a split
+  // across two accounts pays one part at a time: the server activates the
+  // oldest queued session for an account and parks the rest as INITIATED.
+  // The clocks (5 min while ACTIVE, 30 s while PROCESSING) are the server's;
+  // this side only displays them, and re-reads the state when one runs out.
+
+  let _sessions = [];            // sessions for the order open on scm3
+  let _sessionsBusy = false;
+  let _sessionsAt = 0;
+  let _clockTimer = null;
+  let _clockRefreshAt = 0;
+
+  const OPEN_SESSION = ['INITIATED', 'ACTIVE', 'PROCESSING'];
+
+  function listSessions(orderId) { return invoke('gatewayListSessions', [orderId]); }
+  function openSession(orderId, partNo) { return invoke('gatewayCreateSession', [orderId, partNo]); }
+  function sessionAction(sessionId, action) { return invoke('gatewaySessionAction', [sessionId, action]); }
+
+  function _sessionFor(partNo) {
+    return _sessions.find(s => s.partNo === partNo) || null;
+  }
+
+  function _sessionOpen(s) { return !!s && OPEN_SESSION.includes(s.status); }
+
+  /** Milliseconds left on a session's own clock; 0 for queued or closed ones. */
+  function _remainingMs(s, now) {
+    const stamp = s.status === 'ACTIVE' ? s.expiresAt
+      : s.status === 'PROCESSING' ? s.processingExpiresAt
+      : null;
+    const at = stamp ? Date.parse(stamp) : NaN;
+    return isNaN(at) ? 0 : Math.max(0, at - now);
+  }
+
+  function _mmss(ms) {
+    const total = Math.ceil(ms / 1000);
+    return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+  }
+
+  /** "4:37 left" / "0:24 to confirm"; empty for a queued or closed session. */
+  function _clockText(s, now) {
+    if (!_sessionOpen(s) || s.status === 'INITIATED') return '';
+    const left = _mmss(_remainingMs(s, now));
+    return s.status === 'ACTIVE' ? left + ' left' : left + ' to confirm';
+  }
+
+  function _sessionLabel(status) {
+    return ({
+      INITIATED: 'Queued behind the active slot',
+      ACTIVE: 'Active',
+      PROCESSING: 'Customer says paid',
+      OBSERVED_SUCCESS: 'Observed — alert only',
+      EXPIRED: 'Expired',
+      FAILED: 'Failed — no confirmation',
+      CANCELLED: 'Cancelled',
+    })[status] || status;
+  }
+
+  function _sessionTone(status) {
+    if (status === 'OBSERVED_SUCCESS') return 'var(--ok)';
+    if (status === 'ACTIVE' || status === 'PROCESSING') return 'var(--warn, #b45309)';
+    if (status === 'INITIATED') return 'var(--ink3)';
+    return 'var(--ink3)';
+  }
+
+  function _slotButton(label, handler, primary) {
+    return '<button type="button" class="btn ' + (primary ? 'btn-pri' : 'btn-ghost') +
+      ' btn-sm slot-btn" onclick="' + handler + '">' + label + '</button>';
+  }
+
+  /** One row per part: its slot state, countdown and the one useful action. */
+  function renderSessions() {
+    const order = _merchantOrder;
+    if (!order || !$('gq-slots')) return;
+
+    const open = _sessions.filter(_sessionOpen).length;
+    setText('gq-slot-count', open ? open + ' open' : '—');
+
+    setHtml('gq-slots', order.parts.map(p => {
+      const s = _sessionFor(p.partNo);
+      const actions = [];
+      if (!s) {
+        actions.push(_slotButton('Start slot', 'gwStartSlot(' + p.partNo + ')', false));
+      } else if (s.status === 'ACTIVE') {
+        actions.push(_slotButton('Customer paid', 'gwSlotPaid(' + p.partNo + ')', true));
+        actions.push(_slotButton('Cancel', 'gwCancelSlot(' + p.partNo + ')', false));
+      } else if (s.status === 'PROCESSING' || s.status === 'INITIATED') {
+        actions.push(_slotButton('Cancel', 'gwCancelSlot(' + p.partNo + ')', false));
+      }
+
+      const clock = s ? _clockText(s, Date.now()) : '';
+      return `<div class="macct sm slot-row">
+        <div class="macct-n">${p.partNo}</div>
+        <div class="macct-body">
+          <div class="macct-upi">₹${Number(p.amount).toLocaleString('en-IN')} → ${esc(p.accountVpa)}</div>
+          <div class="macct-tag" style="color:${_sessionTone(s && s.status)};">
+            ${esc(s ? _sessionLabel(s.status) : 'No slot open')}
+            ${clock ? ' · <span class="slot-clock" data-clock="' + esc(s.id) + '">' + clock + '</span>' : ''}
+          </div>
+        </div>
+        <div class="slot-actions">${actions.join('')}</div>
+      </div>`;
+    }).join(''));
+  }
+
+  /** Refresh only the countdown text, so the buttons never re-render mid-tap. */
+  function _paintClocks() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    const now = Date.now();
+    document.querySelectorAll('#gq-slots [data-clock]').forEach(el => {
+      const s = _sessions.find(x => x.id === el.getAttribute('data-clock'));
+      const text = s ? _clockText(s, now) : '';
+      if (el.textContent !== text) el.textContent = text;
+      el.classList.toggle('due', !!s && _sessionOpen(s) && _remainingMs(s, now) === 0);
+    });
+  }
+
+  /**
+   * Read the order's sessions. Silent on failure: a gateway that predates
+   * Phase 1 has no session routes, and the rest of the order screen still
+   * works. Throttled because the order poll calls it every few seconds.
+   */
+  async function gwLoadSessions(force) {
+    const order = _merchantOrder;
+    if (!order || !$('gq-slots')) return [];
+    if (!isConnected()) { _sessions = []; renderSessions(); return []; }
+    if (_sessionsBusy) return _sessions;
+    if (!force && _sessionsAt && Date.now() - _sessionsAt < 2500) { renderSessions(); return _sessions; }
+    _sessionsBusy = true;
+    try {
+      const res = await listSessions(order.id);
+      _sessions = (res && Array.isArray(res.sessions) ? res.sessions : [])
+        .filter(s => s.orderId === order.id);
+      _sessionsAt = Date.now();
+      renderSessions();
+    } catch (_) {
+      /* keep the last known view */
+    } finally {
+      _sessionsBusy = false;
+    }
+    return _sessions;
+  }
+
+  async function startSlot(partNo) {
+    if (!isConnected()) { toast('Connect a gateway first', true); return; }
+    if (!_merchantOrder) return;
+    haptic('light');
+    try {
+      await openSession(_merchantOrder.id, partNo);
+      await gwLoadSessions(true);
+      toast('Slot open · 5 minutes for this part');
+    } catch (err) {
+      toast(err.message, true);
+      gwLoadSessions(true);
+    }
+  }
+
+  async function slotPaid(partNo) {
+    const s = _sessionFor(partNo);
+    if (!s) { toast('Start the slot first', true); return; }
+    haptic('medium');
+    try {
+      await sessionAction(s.id, 'paid');
+      await gwLoadSessions(true);
+      toast('Waiting for the confirmation · 30 seconds');
+    } catch (err) {
+      toast(err.message, true);
+      gwLoadSessions(true);
+    }
+  }
+
+  async function cancelSlot(partNo) {
+    const s = _sessionFor(partNo);
+    if (!s) return;
+    haptic('light');
+    try {
+      await sessionAction(s.id, 'cancel');
+      await gwLoadSessions(true);
+      toast('Slot closed');
+    } catch (err) {
+      toast(err.message, true);
+      gwLoadSessions(true);
+    }
+  }
+
+  /** A cancelled order has no reason to keep a receiving account busy. */
+  async function _closeOpenSlots() {
+    const open = _sessions.filter(_sessionOpen);
+    if (!open.length) return;
+    await Promise.all(open.map(s => sessionAction(s.id, 'cancel').catch(() => null)));
+    await gwLoadSessions(true);
+  }
+
+  /**
+   * An observed credit settles the session for that part, if one is open.
+   * This only records the alert (OBSERVED_SUCCESS) and frees the account's
+   * slot; reconciliation still comes from a statement.
+   */
+  async function _observeSlot(partNo) {
+    const s = _sessionFor(partNo);
+    if (!_sessionOpen(s)) return;
+    try { await sessionAction(s.id, 'observed'); } catch (_) { /* alert already recorded */ }
+    gwLoadSessions(true);
+  }
+
+  /**
+   * Tick the countdowns once a second. When a clock reaches zero the server
+   * needs a request to settle it (expiry is evaluated on read), so ask for
+   * the sessions and the order once the UI has shown 0:00.
+   */
+  function _startClocks() {
+    if (_clockTimer) return;
+    _clockTimer = setInterval(() => {
+      if (!_merchantOrder) return;
+      if (typeof document !== 'undefined' && !document.getElementById('scm3')?.classList.contains('active')) return;
+      _paintClocks();
+      const due = _sessions.some(s => _sessionOpen(s) &&
+        (s.status === 'INITIATED' ? false : _remainingMs(s, Date.now()) === 0));
+      if (due && Date.now() - _clockRefreshAt > 3000) {
+        _clockRefreshAt = Date.now();
+        gwLoadSessions(true);
+        gwRefresh();
+      }
+    }, 1000);
+  }
+
+  function _stopClocks() {
+    if (_clockTimer) { clearInterval(_clockTimer); _clockTimer = null; }
+  }
 
   // ─── MERCHANT UI ──────────────────────────────────────────────────
 
@@ -564,11 +801,14 @@ const Gateway = (() => {
     try {
       const order = await Gateway.createOrder(r.value, getValue('gw-note'));
       _merchantOrder = order;
+      _sessions = [];
+      _sessionsAt = 0;
       setValue('gw-amt', '');
       setValue('gw-note', '');
       renderMerchantOrder();
       _mGo('m3');
       _startPolling();
+      gwLoadSessions(true);
       haptic('heavy');
     } catch (err) {
       toast(err.message, true);
@@ -616,6 +856,9 @@ const Gateway = (() => {
 
     setText('gq-observed', 'Reported ₹' + Number(order.observedAmount).toLocaleString('en-IN') +
       ' · Reconciled ₹' + Number(order.reconciledAmount).toLocaleString('en-IN'));
+
+    renderSessions();
+    _startClocks();
   }
 
   async function gwRefresh() {
@@ -624,6 +867,7 @@ const Gateway = (() => {
       const fresh = await Gateway.fetchOrder(_merchantOrder.token);
       if (fresh) { _merchantOrder = fresh; renderMerchantOrder(); }
     } catch (_) { /* keep the last-known view */ }
+    gwLoadSessions();
   }
 
   function _startPolling() {
@@ -637,11 +881,14 @@ const Gateway = (() => {
 
   function _stopPolling() {
     if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+    _stopClocks();
   }
 
   function gwNewOrder() {
     _stopPolling();
     _merchantOrder = null;
+    _sessions = [];
+    _sessionsAt = 0;
     merchantEdit();
   }
 
@@ -653,6 +900,7 @@ const Gateway = (() => {
     if (!ok) return;
     try {
       _merchantOrder = await Gateway.cancelOrder(_merchantOrder.id);
+      await _closeOpenSlots();
       renderMerchantOrder();
       toast('Order cancelled');
     } catch (err) {
@@ -842,6 +1090,7 @@ const Gateway = (() => {
     gwRefresh, gwNewOrder, gwCancelOrder,
     gwStatementFile, gwStatementEdited, gwPreviewStatement, gwCommitStatement, renderStatementPreview,
     gwLoadHomeTotals,
+    listSessions, gwLoadSessions, renderSessions, startSlot, slotPaid, cancelSlot, _observeSlot, _closeOpenSlots,
   });
 })();
 
@@ -861,3 +1110,6 @@ function gwOpenOrders()  { return Gateway.gwOpenOrders(); }
 function gwLoadHomeTotals(force) { return Gateway.gwLoadHomeTotals(force); }
 function gwLoadOrders()  { return Gateway.gwLoadOrders(); }
 function gwOpenOrder(id) { return Gateway.gwOpenOrder(id); }
+function gwStartSlot(partNo) { return Gateway.startSlot(partNo); }
+function gwSlotPaid(partNo)   { return Gateway.slotPaid(partNo); }
+function gwCancelSlot(partNo) { return Gateway.cancelSlot(partNo); }

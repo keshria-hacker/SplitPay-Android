@@ -49,6 +49,19 @@ const ORDER = {
   partsCount: 3,
 };
 
+const SESSIONS = [
+  {
+    id: 'ses_11111111-1111-1111-1111-111111111111', orderId: ORDER.id, partNo: 1,
+    accountVpa: 'primary@bank', amountPaise: 166600, amount: '1666.00', status: 'ACTIVE',
+    expiresAt: new Date(Date.now() + 240000).toISOString(), processingExpiresAt: null,
+  },
+  {
+    id: 'ses_22222222-2222-2222-2222-222222222222', orderId: ORDER.id, partNo: 2,
+    accountVpa: 'primary@bank', amountPaise: 166600, amount: '1666.00', status: 'INITIATED',
+    expiresAt: null, processingExpiresAt: null,
+  },
+];
+
 function makeHarness({ connected = true, dom = {} } = {}) {
   const calls = [];
   const toasts = [];
@@ -83,6 +96,11 @@ function makeHarness({ connected = true, dom = {} } = {}) {
     toggleClass: () => {},
     syncChips: () => {},
     renderPreview: () => {},
+    // Stubs from merchant.js, which gateway.js only reaches through the UI.
+    _mQrMatrix: () => ({ n: 21, dark: () => false }),
+    _mPaintQr: () => {},
+    _mGo: () => {},
+    merchantEdit: () => {},
     makeRef: i => 'LGR' + i,
     toStep2: () => {},
     toStep3: () => {},
@@ -124,7 +142,25 @@ function makeHarness({ connected = true, dom = {} } = {}) {
         setTimeout(() => sandbox.window.onGatewayResult(id, true, 200, '{}'), 0);
       },
       gatewayObservePart: () => {},
-      gatewayCancelOrder: () => {},
+      gatewayCancelOrder: (id, orderId) => {
+        calls.push({ what: 'cancelOrder', orderId });
+        setTimeout(() => sandbox.window.onGatewayResult(id, true, 200, JSON.stringify(ORDER)), 0);
+      },
+      gatewayListSessions: (id, orderId) => {
+        calls.push({ what: 'listSessions', orderId });
+        setTimeout(() => sandbox.window.onGatewayResult(id, true, 200,
+          JSON.stringify({ sessions: SESSIONS })), 0);
+      },
+      gatewayCreateSession: (id, orderId, partNo) => {
+        calls.push({ what: 'createSession', orderId, partNo });
+        setTimeout(() => sandbox.window.onGatewayResult(id, true, 201,
+          JSON.stringify(SESSIONS[0])), 0);
+      },
+      gatewaySessionAction: (id, sessionId, action) => {
+        calls.push({ what: 'sessionAction', sessionId, action });
+        setTimeout(() => sandbox.window.onGatewayResult(id, true, 200,
+          JSON.stringify(SESSIONS[0])), 0);
+      },
     },
   };
   sandbox.window = sandbox;
@@ -288,6 +324,81 @@ test('a statement goes to the CSV or the entries bridge with an explicit dry run
   assert.deepEqual(calls[1], {
     what: 'reconcile', orderId: ORDER.id, entriesJson: '[{"amountRupees":"1666"}]', dryRun: false,
   });
+});
+
+function slotsHarness() {
+  const dom = {
+    'gq-slots': { innerHTML: '' },
+    'gq-slot-count': { textContent: '' },
+    'gq-parts': { innerHTML: '' },
+  };
+  return { dom, ...makeHarness({ dom }) };
+}
+
+test('a part with an active session shows its countdown and the paid action', async () => {
+  const { Gateway, dom } = slotsHarness();
+  Gateway.renderOrderList([ORDER]);
+  Gateway.gwOpenOrder(ORDER.id);
+  await Gateway.gwLoadSessions(true);
+
+  const html = dom['gq-slots'].innerHTML;
+  assert.match(html, /Active/);
+  assert.match(html, /[0-9]:[0-9]{2} left/, 'the 5-minute clock is visible');
+  assert.match(html, /gwSlotPaid\(1\)/);
+  assert.match(html, /Queued behind the active slot/, 'the second part waits for the account');
+  assert.match(html, /gwStartSlot\(3\)/, 'the part with no session can open one');
+  assert.equal(dom['gq-slot-count'].textContent, '2 open');
+
+  Gateway.gwNewOrder();   // clears the clock and order polling
+});
+
+test('a slot is opened, paid and cancelled through the session routes', async () => {
+  const { Gateway, calls } = slotsHarness();
+  Gateway.renderOrderList([ORDER]);
+  Gateway.gwOpenOrder(ORDER.id);
+  await Gateway.gwLoadSessions(true);
+
+  await Gateway.startSlot(3);
+  await Gateway.slotPaid(1);
+  await Gateway.cancelSlot(2);
+
+  const created = calls.find(c => c.what === 'createSession');
+  assert.deepEqual(created, { what: 'createSession', orderId: ORDER.id, partNo: 3 });
+  assert.deepEqual(calls.filter(c => c.what === 'sessionAction').map(c => [c.sessionId, c.action]), [
+    [SESSIONS[0].id, 'paid'],
+    [SESSIONS[1].id, 'cancel'],
+  ]);
+
+  Gateway.gwNewOrder();
+});
+
+test('an observed credit closes the part\'s session as an alert', async () => {
+  const { Gateway, calls } = slotsHarness();
+  Gateway.renderOrderList([ORDER]);
+  Gateway.gwOpenOrder(ORDER.id);
+  await Gateway.gwLoadSessions(true);
+
+  await Gateway._observeSlot(1);
+  assert.deepEqual(
+    calls.filter(c => c.what === 'sessionAction').map(c => [c.sessionId, c.action]),
+    [[SESSIONS[0].id, 'observed']],
+  );
+
+  Gateway.gwNewOrder();
+});
+
+test('cancelling the request closes the slots it was holding', async () => {
+  const { Gateway, calls } = slotsHarness();
+  Gateway.renderOrderList([ORDER]);
+  Gateway.gwOpenOrder(ORDER.id);
+  await Gateway.gwLoadSessions(true);
+
+  await Gateway.gwCancelOrder();
+
+  const cancels = calls.filter(c => c.what === 'sessionAction' && c.action === 'cancel');
+  assert.deepEqual(cancels.map(c => c.sessionId), [SESSIONS[0].id, SESSIONS[1].id]);
+
+  Gateway.gwNewOrder();
 });
 
 test('the merchant key is handed to native storage and never kept in JS', () => {

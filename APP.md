@@ -194,12 +194,29 @@ Every generated QR is logged to Receive history as a **creation** event. An offl
 1. **Receive → Connected mode** saves the gateway URL, merchant ID and API key. The key is encrypted with the Android Keystore and used only by native code; the WebView sees `{url, merchantId, connected}`.
 2. The merchant home shows **today's Claimed / Reported / Reconciled** totals (today in the device's timezone, cached for a minute, with a **Refresh today** button) plus the business name and account editor.
 3. **Payment request → Create order QR** asks the gateway for an order: the server plans the parts (₹1–₹1,999 each, ≤ ₹10,000), assigns them across the receiving accounts and returns one QR carrying the order token.
-4. **Orders** lists recent orders (amount, time, reconciled parts, status). Opening one shows its parts with their evidence level, UTR and transaction reference, and refreshes while it is on screen.
+4. **Orders** lists recent orders (amount, time, reconciled parts, status). Opening one shows its parts with their evidence level, UTR and transaction reference, its **Payment slots**, and refreshes while it is on screen.
 5. **Reconcile from a bank statement** lives on that order screen: choose the bank's CSV/TSV export (read locally, 256 KB limit) or paste `amount UTR` lines, tap **Preview matches**, and see green/amber/grey rows — will match, ambiguous (with the candidate part numbers), unmatched — plus a count of unreadable rows. Only **Match N parts** writes anything.
 6. The same operations, plus enrollment, account editing, a webhook delivery log with replay, and a CSV export, are available in the gateway's server-rendered console at `/admin` — no terminal needed.
 7. The order QR's token also opens a **payer page** on the gateway (`/o/<token>`): the plan, a claim form and, after claiming, a receipt. It is server-rendered, needs no JavaScript, and is for a payer who does not have SplitPay installed. Those claims are the same alert-level evidence as in-app claims.
 
-Sessions on the gateway are a separate slot queue: one open session per receiving account, a 5-minute `ACTIVE` clock and a 30-second `PROCESSING` clock, with the next queued part promoted when a slot closes. The app's connected-mode screens do not create sessions yet; they launch parts directly.
+##### Using payment slots
+
+A session is one customer's attempt at one part. The gateway allows **one open session per receiving account**, so the order screen shows them as a queue: a part either holds its account's slot or waits behind the part that does. Slots are optional — a part can be paid without one — but they stop two equal-amount parts from landing on the same account at the same moment, which is what makes the statement ambiguous later.
+
+1. **Open the request.** Receive → **Orders** → tap an order. Under its parts, **Payment slots** lists every part with the amount, destination account, state and countdown.
+2. **Start slot** when the customer is ready for that part. A free account makes the slot `ACTIVE` with a 5-minute clock; a busy account leaves it `INITIATED` ("Queued behind the active slot") and starts it automatically when the account frees up.
+3. **Customer paid** moves the active slot to `PROCESSING` and starts the 30-second confirmation window. A bank alert on the part closes it as `OBSERVED_SUCCESS` without a tap.
+4. **Cancel** closes a slot you no longer need. Closing a slot — by observation, failure, cancellation or expiry — promotes the oldest queued part for that account.
+
+| State | Shown as | Clock | Frees the account |
+| --- | --- | --- | --- |
+| `INITIATED` | Queued behind the active slot | — | — |
+| `ACTIVE` | Active · m:ss left | 5 minutes | on expiry |
+| `PROCESSING` | Customer says paid · m:ss to confirm | 30 seconds | on failure or observation |
+| `OBSERVED_SUCCESS` | Observed — alert only | — | yes |
+| `EXPIRED` / `FAILED` / `CANCELLED` | terminal label | — | yes |
+
+Countdowns tick locally once a second and re-read the gateway when they reach `0:00`, because the server settles expiry on read. Cancelling the whole request cancels the slots it was holding, so the account is not blocked for the rest of the 5 minutes. `OBSERVED_SUCCESS` is still an alert: sessions never write to the order's parts, and only statement reconciliation marks a part `RECONCILED`.
 
 ---
 

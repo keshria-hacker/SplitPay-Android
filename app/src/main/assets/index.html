@@ -759,6 +759,16 @@
       imported bank statement.
     </p>
 
+    <div class="ch" style="margin-top:18px;">
+      Payment slots
+      <span class="ch-tag" id="gq-slot-count">—</span>
+    </div>
+    <p class="m-hint" style="margin-top:4px;">
+      One part at a time per receiving account: the customer's slot stays open for
+      <b>5 minutes</b>, then <b>30 seconds</b> to confirm once they say they paid.
+    </p>
+    <div class="m-list" id="gq-slots"></div>
+
     <details class="m-details">
       <summary>Reconcile from a bank statement</summary>
       <p class="m-hint">Upload the CSV/TSV your bank exports, or paste one line per credit: <code>amount UTR</code>. UTR is optional but resolves equal-amount parts.</p>
@@ -1213,6 +1223,32 @@
           all traffic is HTTPS, and SplitPay itself still operates no server.
         </p>
       </div>
+
+      <div class="about-section">
+        <div class="about-section-head">Payment slots (Connected mode)</div>
+        <p class="about-body-text">
+          A slot is one customer's attempt at one part. Your gateway allows <b>one open slot per receiving
+          account</b>, so two parts paid to the same account cannot be in flight at the same time — the second
+          waits its turn. Slots are planned and timed by the gateway; the order screen only shows them.
+        </p>
+        <p class="about-body-text" style="margin-top:10px;">
+          <b>1. Open the order.</b> Receive → Orders → tap a request. Under <b>Parts</b> you'll see
+          <b>Payment slots</b>, one row per part: the amount, the account it goes to, its state and a countdown.<br>
+          <b>2. Start a slot</b> when the customer is ready to pay that part. If its account is free the slot goes
+          <b>Active</b> with a 5-minute clock; if another part is already using that account it shows
+          <b>Queued behind the active slot</b> and starts automatically when that slot closes.<br>
+          <b>3. Customer paid</b> starts the 30-second confirmation window (<b>Processing</b>). If your phone sees
+          a matching bank alert, the slot closes as <b>Observed</b> on its own.<br>
+          <b>4. Cancel</b> closes a slot you no longer need, or one that ran out of time, and the next queued part
+          on that account is promoted immediately.
+        </p>
+        <p class="about-body-text" style="margin-top:10px;">
+          A 5-minute slot that isn't reported becomes <b>Expired</b>; a 30-second window with no confirmation
+          becomes <b>Failed</b>. Both free the account. Slots are optional — a part can still be paid without
+          starting one — and like every reported part, <b>Observed</b> is an alert, not settlement: only matching
+          a bank statement marks a part <b>Reconciled</b>.
+        </p>
+      </div>
     </div>
 
     <!-- ── FAQ TAB ────────────────────────────────────────────────── -->
@@ -1298,6 +1334,11 @@
         <details class="faq-item">
           <summary class="faq-q">How many accounts can a merchant QR hold?</summary>
           <div class="faq-a">Up to 12 UPI IDs, de-duplicated and validated before they are encoded. The first account is primary: any ordinary UPI app pays that one and ignores the rest, while SplitPay payers can spread their parts across all of them. SplitPay validates the format of each ID, not who owns it.</div>
+        </details>
+
+        <details class="faq-item">
+          <summary class="faq-q">Why can only one part use an account at a time?</summary>
+          <div class="faq-a">Connected mode opens a <b>payment slot</b> per part, and your gateway lets one slot stay open per receiving account. That keeps two attempts from landing on the same account at once, which is what would make an equal-amount pair impossible to tell apart in a bank statement. A second part for that account waits as <b>Queued</b> and is promoted when the first slot is observed, cancelled, failed or expires (5 minutes active, 30 seconds to confirm). Opening a slot is optional — paying a part does not require one.</div>
         </details>
 
         <details class="faq-item">

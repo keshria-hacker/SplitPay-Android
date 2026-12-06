@@ -166,6 +166,36 @@ class GatewayClient(private val activity: MainActivity) {
         request(requestId, "POST", "/api/v1/orders/$orderId/observe", body, needsKey = true)
     }
 
+    // ─── Payment sessions (YouPI Phase 1: the receiving-account slot) ──
+
+    /** The order's sessions, oldest first; at most one per part. */
+    @JavascriptInterface
+    fun gatewayListSessions(requestId: String, orderId: String) {
+        if (!ORDER_ID.matches(orderId)) return fail(requestId, "Invalid order id")
+        request(requestId, "GET", "/api/v1/orders/$orderId/sessions", null, needsKey = true)
+    }
+
+    /**
+     * Open the slot for one part. The gateway queues it when another part is
+     * already using the same receiving account, so this is safe to tap in any
+     * order.
+     */
+    @JavascriptInterface
+    fun gatewayCreateSession(requestId: String, orderId: String, partNo: Int) {
+        if (!ORDER_ID.matches(orderId)) return fail(requestId, "Invalid order id")
+        if (partNo < 1 || partNo > 200) return fail(requestId, "Invalid part number")
+        val body = JSONObject().put("partNo", partNo)
+        request(requestId, "POST", "/api/v1/orders/$orderId/sessions", body, needsKey = true)
+    }
+
+    /** paid | observed | failed | cancel — the session's state machine. */
+    @JavascriptInterface
+    fun gatewaySessionAction(requestId: String, sessionId: String, action: String) {
+        if (!SESSION_ID.matches(sessionId)) return fail(requestId, "Invalid session id")
+        if (action !in SESSION_ACTIONS) return fail(requestId, "Invalid session action")
+        request(requestId, "POST", "/api/v1/sessions/$sessionId/$action", null, needsKey = true)
+    }
+
     @JavascriptInterface
     fun gatewayCancelOrder(requestId: String, orderId: String) {
         if (!ORDER_ID.matches(orderId)) return fail(requestId, "Invalid order id")
@@ -317,6 +347,8 @@ class GatewayClient(private val activity: MainActivity) {
         private val API_KEY = Regex("^spk_[a-f0-9]{12}_[a-f0-9]{32}$")
         private val ORDER_TOKEN = Regex("^[a-f0-9]{32}$")
         private val ORDER_ID = Regex("^ord_[a-f0-9]{16}$")
+        private val SESSION_ID = Regex("^ses_[a-f0-9-]{36}$")
+        private val SESSION_ACTIONS = setOf("paid", "observed", "failed", "cancel")
 
     /** UPI app reference: 12–35 printable non-space characters (mirrors server). */
     private val TXN_REF = Regex("^[\\x21-\\x7E]{12,35}$")
