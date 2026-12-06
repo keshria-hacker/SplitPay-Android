@@ -239,7 +239,7 @@ app/src/main/
 │       │   gateway.js, dashboard.js, settings.js, about.js
 │       │     # screen controllers: Pay steps 1–3, split math + account assignment,
 │       │     #   Auto/Manual runner + receipt, camera/gallery scanning, Receive QR,
-│       │     #   optional connected-mode orders/claims, pay/receive history,
+│       │     #   optional connected-mode orders/claims/slots, pay/receive history,
 │       │     #   UPI-app preferences, About/MDR/update
 │       ├── events.js, state.js, statemachine.js, dom.js, validator.js,
 │       │   utils.js, nav.js
@@ -264,15 +264,22 @@ app/src/main/
 | `AndroidBridge.copyToClipboard(t)` | write clipboard on all API levels |
 | `AndroidBridge.shareText(t)` | native share sheet (receipts) |
 | `AndroidBridge.shareImage(base64Png, name)` | native share sheet for a PNG (merchant QR poster) — writes to `cache/share/` and hands it out via `FileProvider` |
+| `AndroidBridge.saveImage(base64Png, name)` | saves a receipt poster to `Pictures/SplitPay` |
 | `AndroidBridge.hasUpiApp()` | is any UPI app installed? |
+| `AndroidBridge.getUpiApps()` / `getPreferredUpiApp()` / `setPreferredUpiApp(pkg)` / `getPreferredUpiAppName()` | installed UPI apps and the default chosen in Settings |
 | `AndroidBridge.payWithUpi(link, attemptId)` | validates `pa`, launches through `UpiLauncher` (explicit package when set) and awaits the result |
+| `AndroidBridge.isNotificationAccessGranted()` / `openNotificationAccessSettings()` | Auto-Verify state, and the Notification Access settings deep link |
+| `AndroidBridge.onPaymentStarted(total, parts, mode)` / `onPartResult(index, amount, ok)` / `onSequenceFinished(...)` | per-run telemetry into Kotlin |
+| `AndroidBridge.checkForUpdates(url)` | opens an external link — the GitHub repo, or the APK download from About |
 | `AndroidBridge.setThemePref(t)` / `getThemePref()` | sync theme choice to `SharedPreferences` |
 | `AndroidBridge.setTurboPref(b)` / `getTurboPref()` | sync Turbo default to `SharedPreferences` |
 | `AndroidBridge.showPopup(t,m,btn,icon)` | 1-button native popup |
 | `AndroidBridge.showConfirmDialog(...)` / `showInputDialog(...)` | confirm/input popups; results dispatch to `onAppDialogResult(id, val)` |
 | `window.appConfirm(...)` / `appPrompt(...)` | Promise wrappers for the above (web fallback: `confirm`/`prompt`) |
 
-Two more bridge methods exist — `openUpiPayment(...)` and `openUpiLink(url)` (the latter explicitly commented `// Legacy` in the Kotlin source) — but the current UI doesn't call either. The runner's `mkLink()` output is either handed to `payWithUpi(link, attemptId)` (Manual mode and Turbo chaining) or navigated as a plain `<a href="upi://...">`, which `SplitPayWebViewClient.shouldOverrideUrlLoading` intercepts; both routes end in `UpiLauncher`, so the explicit-package, awaited-result behavior is the same. Similarly, `requestCameraPermission()` exists on the bridge but isn't currently called from JS — camera permission is instead requested automatically via `getUserMedia()`, which `SplitPayWebChromeClient.onPermissionRequest` intercepts natively. Worth knowing before assuming a bridge method is on the live path.
+Connected mode uses a second interface, `window.SplitPayGateway` (`GatewayClient.kt`), for `gatewayConfig`, `gatewaySaveConfig`, `gatewayClearConfig`, `gatewayTest`, the order/claim calls, and the payment-slot calls (`gatewayListSessions`, `gatewayCreateSession`, `gatewaySessionAction`).
+
+Four bridge methods exist but are not called by the current UI: `openUpiPayment(...)` and `openUpiLink(url)` (the latter explicitly commented `// Legacy` in the Kotlin source), `requestCameraPermission()` (camera permission comes from `getUserMedia()` instead) and `nativeToast(...)`. The runner's `mkLink()` output is either handed to `payWithUpi(link, attemptId)` (Manual mode and Turbo chaining) or navigated as a plain `<a href="upi://...">`, which `SplitPayWebViewClient.shouldOverrideUrlLoading` intercepts; both routes end in `UpiLauncher`, so the explicit-package, awaited-result behavior is the same. Camera permission is requested automatically via `getUserMedia()`, which `SplitPayWebChromeClient.onPermissionRequest` intercepts natively. Worth knowing before assuming a bridge method is on the live path.
 
 ---
 
@@ -432,7 +439,7 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
 | UI assets | `index.html` + `css/styles.css` + 19 JS modules (see [Code Map](#-code-map)) + bundled jsQR/qrcodejs |
-| Permissions | CAMERA, VIBRATE |
+| Permissions | CAMERA, VIBRATE, INTERNET (declared for Connected mode; the offline app makes no HTTP calls) |
 | Data stored | UPI history, pay & receive history, preferences, and merchant accounts — on-device in the WebView's `localStorage`. Connected mode additionally keeps the gateway URL + merchant id in `SharedPreferences` and the API key encrypted in the Android Keystore; order data goes only to the gateway the merchant configured |
 | License | MIT — see note at the top of this README about the `LICENSE` file |
 
@@ -443,6 +450,21 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 A short record of notable fixes and behaviour changes, newest first. The
 full history is in `git log`; this section exists so the cross-references
 elsewhere in these docs have somewhere to point.
+
+### Payment slots in Connected mode
+
+- **The order screen now shows the gateway's session queue.** Under its
+  parts, **Payment slots** lists one row per part with the destination
+  account, its state and a live countdown: **Start slot** (5-minute
+  `ACTIVE` clock), **Customer paid** (30-second `PROCESSING` clock),
+  **Cancel**, and `Queued behind the active slot` for a part whose account
+  is busy. A bank alert closes the matching slot as **Observed**, expiry or
+  failure frees the account, and the next queued part is promoted. Slots are
+  optional — a part can still be paid without one — and only statement
+  reconciliation settles money. Cancelling a request closes the slots it
+  was holding rather than blocking the account until they expire. See
+  [Using payment slots](APP.md#using-payment-slots), or **About → How it
+  works** in the app.
 
 ### Dashboard, dialogs and amount entry
 

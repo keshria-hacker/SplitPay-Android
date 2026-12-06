@@ -52,7 +52,7 @@ Consequences worth understanding before using it:
 - Generate **one QR** that contains every account.
 - Share the QR as a print-ready PNG poster, save it to `Pictures/SplitPay`, or copy the underlying link.
 - Optionally enable **Auto-Verify** (Android Notification Access) to detect incoming bank/UPI credit notifications and show a live list of observed credits.
-- **Connected mode (optional):** connect a self-hosted gateway (`server/`), create a server-side order for an amount, show its QR, watch reported parts live, and reconcile them against a real bank statement — upload the CSV/TSV export (or paste `amount UTR` lines), preview what will match, then commit. A second screen lists recent orders and today's **Claimed / Reported / Reconciled** totals. The merchant key lives in the Android Keystore; the WebView never receives it.
+- **Connected mode (optional):** connect a self-hosted gateway (`server/`), create a server-side order for an amount, show its QR, watch reported parts live, run the gateway's **payment slots** (one attempt at a time per receiving account, with 5-minute / 30-second countdowns), and reconcile them against a real bank statement — upload the CSV/TSV export (or paste `amount UTR` lines), preview what will match, then commit. A second screen lists recent orders and today's **Claimed / Reported / Reconciled** totals. The merchant key lives in the Android Keystore; the WebView never receives it.
 
 ### Dashboard
 
@@ -303,7 +303,7 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 ### Live paths
 
 1. **Pay** — `screens.js` (payee, amount) → `split.js` (plan) → `runner.js` → `mkLink()` → `payWithUpi()` (Manual/Turbo) or an `<a href="upi://…">` navigation → `SplitPayWebViewClient` → `UpiLauncher` → UPI app → result → `onUpiResult` → confirmation sheet → `finish()` → `storage.js`.
-2. **Receive** — `merchant.js` → `UpiQr.build()` → qrcodejs matrix → canvas/poster/share; with Notification Access, `PaymentNotificationService` → `onPaymentReceived` → live observed-credits card. In Connected mode, `gateway.js` asks the gateway for an order and renders its QR/parts instead; credits on the open order are reported as alerts, and the order screen previews and commits statement imports.
+2. **Receive** — `merchant.js` → `UpiQr.build()` → qrcodejs matrix → canvas/poster/share; with Notification Access, `PaymentNotificationService` → `onPaymentReceived` → live observed-credits card. In Connected mode, `gateway.js` asks the gateway for an order and renders its QR, parts and payment slots instead; credits on the open order are reported as alerts and close that part's slot, and the order screen previews and commits statement imports.
 3. **Data** — `storage.js` writes history and preferences; `settings.js` writes the UPI app choice through the bridge. `about.js`'s GitHub release check is the only outbound request in the offline app; `gateway.js` adds calls to a merchant-configured gateway only in Connected mode.
 4. **Browser mode** — without `window.AndroidBridge`, `bridge.js` falls back to `navigator.clipboard`, `navigator.share`, `<a download>` and native `confirm`/`prompt`.
 
