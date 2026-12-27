@@ -14,6 +14,12 @@ SplitPay is a free Android app for splitting UPI payments and receiving them acr
 4. For a customer without SplitPay, connect both phones to the same trusted Wi-Fi. Tap **Start Wi-Fi sharing** on the order, then **Share payment link**. Stop sharing when finished.
 5. Verify credits in the bank statement before handing over goods. A customer report is an alert. The app cannot guarantee settlement or fee savings.
 
+### Send a browser link across networks
+
+Connect your own Cloudflare Worker once under **Settings → Internet hosting**. See the [phone setup guide](relay/README.md). This requires a GitHub fork, a Cloudflare account and available quota. The APK does not include a public hosting account.
+
+On a new phone order tap **Share internet link**. Send the link privately or show the browser QR. The customer needs a UPI app and can open checkout without SplitPay. Links last 30 minutes. Reopen **Orders** and select the bill within 24 hours to collect reports. Verify the credits with your bank before delivery. Confirm link closure before disconnecting.
+
 ### Which request should I send?
 
 | Situation | Action | What comes back |
@@ -21,7 +27,8 @@ SplitPay is a free Android app for splitting UPI payments and receiving them acr
 | Counter sign for repeat customers | **Business QR** | A reusable code. Ordinary UPI apps may see only the primary ID. |
 | Customer on mobile data or another network | **Share QR image** from a new phone order | No automatic status from the picture. Check credits in your bank, then review **Orders**. |
 | Customer on your trusted Wi-Fi | **Start Wi-Fi sharing → Share payment link** | The browser can send a report to the phone. |
-| Browser checkout across networks | Connect a [self-hosted gateway](server/docs/SELF-HOST.md) with a reachable HTTPS address before creating the order, then **Share payment link** | The order screen polls the gateway for reports. Hosting and connectivity may cost money. |
+| Remote customer without SplitPay | **Share internet link** after [one-time setup](relay/README.md) | The customer can report each part in a browser. |
+| Shared gateway across networks | Connect a [self-hosted gateway](server/docs/SELF-HOST.md) with a reachable HTTPS address before creating the order, then **Share payment link** | The order screen polls the gateway for reports. Hosting and connectivity may cost money. |
 
 Share requests privately. The image includes the note and account details. Saved copies survive cancellation. Stop using the original image after any payment. Verify pending parts before asking someone to retry. A phone on mobile data does not automatically have a public web address.
 
@@ -91,7 +98,7 @@ For a deeper walkthrough of the payment flow, the internals and the hard limits,
 
 #### Order hosting (no server needed by default)
 - **This phone** is the default host. **Receive → Create order QR** creates payment requests entirely in the app: the amount is split into ≤ ₹1,999 parts and spread across your saved accounts, and the QR carries the whole plan (`spq`). A SplitPay payer reads that plan **offline** — parts and accounts are read-only, because those are the transactions the merchant will check. Other UPI apps still just pay the primary account.
-- **Reports and reconciliation stay on the phone.** A bank alert matching a unique amount in the open order, or **Report payment** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
+- **Phone orders support local reconciliation.** A bank alert matching a unique amount in the open order, or **Report payment** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
 - **Orders** lists the requests kept on this device with today's **Claimed / Reported / Reconciled** totals, and each order shows its parts, UTRs and statement matching.
 - **Wi-Fi sharing** lets a customer open a payment request without installing SplitPay. No computer or account is needed.
 
@@ -175,9 +182,9 @@ See [server/README.md](server/README.md) for the API, [server/docs/SELF-HOST.md]
 | Target SDK | **36** (Android 16) | Required for Play Store submissions/updates since Google's Aug 31, 2026 target-API deadline; `compileSdk` is pinned to 37, the max AGP 9.4.x supports |
 | Optional gateway | **Node.js 22.13+ (zero npm dependencies, `node:sqlite`) + server-rendered HTML/CSS** | One process, one SQLite file; runs on a PC, a VPS, or an Android phone with Termux |
 
-**No network backend at all.** Payment data is never uploaded, and Receive orders are kept in the app. The app only makes an outbound request when you explicitly check for updates in About; UPI deep links go through the Android intent system, not HTTP. All history/preferences/merchant-account/order data lives in the WebView's `localStorage`, on-device only. (Fonts are self-hosted under `assets/fonts/` for exactly this reason — see Recent Changes.)
+**Offline by default.** Phone orders, preferences and history use on-device storage. UPI links use Android intents. Checking for updates contacts GitHub. Optional [internet links](relay/README.md) send the selected bill to the merchant’s Worker over HTTPS.
 
-Two opt-in features can use the network, and both are off by default. A merchant can point the app at a **self-hosted gateway** they run ([`server/`](server/README.md)) to keep one order book across devices; that connection needs an `https://` URL plus the merchant's own key, kept encrypted in the Android Keystore and never seen by the WebView. Independently, **Host on this phone** starts a listener on the phone's Wi-Fi address (port 8787) so payers on the same network can open an order in a browser; it never reaches the internet and makes no outbound calls. Neither carries payer money or credentials, and Pay mode is unchanged.
+A merchant can point the app at a **self-hosted gateway** they run ([`server/`](server/README.md)) to keep one order book across devices; that connection needs an `https://` URL plus the merchant's own key, kept encrypted in the Android Keystore and never seen by the WebView. Independently, **Host on this phone** starts a listener on the phone's Wi-Fi address (port 8787) so payers on the same network can open an order in a browser; it never reaches the internet and makes no outbound calls. Neither carries payer money or credentials, and Pay mode is unchanged.
 
 ### GitHub
 
@@ -470,7 +477,7 @@ Android unit test: `bash gradlew testDebugUnitTest` (covers UPI response parsing
 Contributions are welcome! Full guidance — project conventions, what to test before opening a PR, and the safety invariants reviewers check for — now lives in **[CONTRIBUTING.md](CONTRIBUTING.md)**. The short version:
 
 - **No new dependencies** without discussion; the UI stays vanilla HTML/CSS/JS with no build step.
-- **Zero network access** stays zero by default — UPI goes through Android intents only, never HTTP. Gateway hosting is the one deliberate, opt-in exception; it is native-only, HTTPS-only, and must not leak into the offline flow (the default on-phone host never reaches it).
+- **Zero network access** stays zero by default — UPI goes through Android intents only, never HTTP. Keep gateway and internet link calls opt-in, native and HTTPS-only.
 - Every user-controlled string (QR scans, pasted text) must be escaped before touching `innerHTML` — see `esc()` in `utils.js`.
 - Split math and the merchant QR format are safety-critical: read `split.js` and `upiqr.js` (and [CONTRIBUTING.md](CONTRIBUTING.md)'s notes on both) before changing either.
 
@@ -498,13 +505,14 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Property | Value |
 |----------|-------|
 | Release stage | **Beta — under active development** |
-| App version | 1.3.1 (versionCode 5) |
+| App version | 1.3.2 (versionCode 6) |
 | Min Android | 7.0 (API 24) |
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
-| UI assets | `index.html` + `css/styles.css` + 21 JS modules (see [Code Map](#-code-map)) + bundled jsQR/qrcodejs |
+| UI assets | `index.html` + `css/styles.css` + bundled JS modules (see [Code Map](#-code-map)) + bundled jsQR/qrcodejs |
 | Permissions | CAMERA, VIBRATE, INTERNET, plus FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS ACCESS_WIFI_STATE and ACCESS_NETWORK_STATE for **Host on this phone** (a foreground service and its notification while the LAN server runs; the offline app itself makes no HTTP calls) |
 | Data stored | UPI history, pay & receive history, preferences, merchant accounts and hosted orders — on-device in the WebView's `localStorage`. **Host on this phone** keeps the shared order registry in `SharedPreferences` (`lanOrders`, newest 50). Gateway hosting additionally keeps the gateway URL + merchant id in `SharedPreferences` and the API key encrypted in the Android Keystore; order data then goes only to the gateway the merchant configured |
+| Internet checkout | Optional Cloudflare Worker with one SQLite Durable Object per private link. See [retention and access](relay/README.md). |
 | Gateway | 0.2.0 — Node.js 22.13+, zero npm dependencies, one SQLite file, OpenAPI 1.2.0 |
 | License | MIT — see [LICENSE](LICENSE) |
 
@@ -515,6 +523,11 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 A short record of notable fixes and behaviour changes, newest first. The
 full history is in `git log`; this section exists so the cross-references
 elsewhere in these docs have somewhere to point.
+
+### SplitPay BETA v1.3.2 (development build 6)
+
+- Optional internet checkout for local bills. Browser links expire after 30 minutes. Report recovery lasts up to 24 hours. See [setup and limits](relay/README.md).
+- Local orders now survive the previous 50-order cutoff. A failed save blocks publication. SQLite migration remains on the [roadmap](GATEWAY_ROADMAP.md).
 
 ### SplitPay BETA v1.3.1 (development build 5)
 

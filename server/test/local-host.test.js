@@ -30,10 +30,10 @@ function makeStore() {
   };
 }
 
-function loadHost() {
+function loadHost(store = makeStore()) {
   const context = vm.createContext({
     console,
-    localStorage: makeStore(),
+    localStorage: store,
     btoa: s => Buffer.from(s, 'binary').toString('base64'),
     atob: s => Buffer.from(s, 'base64').toString('binary'),
     TextEncoder,
@@ -160,4 +160,30 @@ test('an order with no receiving account is refused before a QR exists', () => {
     () => api.LocalHost.create({ amountRupees: 500, merchant: { name: 'X', accounts: [] } }),
     /Add at least one UPI account/,
   );
+});
+
+test('order 101 preserves an earlier private link and its report across a restart', () => {
+  const store = makeStore();
+  const api = loadHost(store);
+  const bill = newOrder(api);
+  api.LocalHost.setInternet(bill.id, { token: 'a'.repeat(48) });
+  api.LocalHost.observe(bill.id, 2, '');
+  for (let i = 0; i < 100; i++) newOrder(api, i+1);
+  const { LocalHost } = loadHost(store);
+  assert.equal(LocalHost.list().orders.length, 101);
+  assert.equal(LocalHost.get(bill.id).internet.token, 'a'.repeat(48));
+  assert.equal(LocalHost.get(bill.id).parts[1].status, 'OBSERVED');
+  LocalHost.cancel(bill.id);
+  assert.throws(() => LocalHost.observe(bill.id, 1, ''), /cancelled/);
+});
+
+test('a full or damaged store cannot silently discard orders', () => {
+  const store = makeStore();
+  const api = loadHost(store);
+  const first = newOrder(api);
+  store.setItem = () => { throw new Error('quota'); };
+  assert.throws(() => newOrder(api), /not saved/);
+  assert.equal(api.LocalHost.get(first.id).partsObserved, 0);
+  store.getItem = () => 'broken';
+  assert.throws(() => newOrder(api), /Could not read orders/);
 });

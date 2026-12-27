@@ -1,0 +1,67 @@
+'use strict';
+const el = id => document.getElementById(id);
+const token = location.hash.slice(1);
+const money = n => '₹' + n.toLocaleString('en-IN');
+let timer, pending = false;
+window.addEventListener('hashchange', () => location.reload());
+function row(parent, tag, label) {
+  const child = document.createElement(tag);
+  child.textContent = label;
+  parent.append(child);
+  return child;
+}
+async function refresh(index, payIndex) {
+  if (pending) return;
+  pending = true;
+  clearTimeout(timer);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  el('refresh').disabled = true;
+  el('parts').replaceChildren();
+  el('progress').textContent = el('amount').textContent = '';
+  el('notice').textContent = 'Checking this link…';
+  try {
+    if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('missing');
+    const response = await fetch(index === undefined ? '/view' : '/report', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, index }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      el('notice').textContent = [404,410].includes(response.status) ?
+        'Link closed or expired. Check with the merchant before paying.' : 'Request unavailable. Check with the merchant.';
+      return;
+    }
+    const { name, expires, parts } = await response.json();
+    el('name').textContent = name || 'Payment request';
+    el('amount').textContent = money(parts.reduce((sum,p) => sum + p.amount,0));
+    const done = parts.filter(p => p.reported).length;
+    el('progress').textContent = done + ' of ' + parts.length + ' reported · Expires ' + new Date(expires).toLocaleTimeString();
+    el('notice').textContent = done === parts.length ?
+      'All parts reported. Ask the merchant to verify the credits.' :
+      'Pay one part at a time. Return here after each transfer to tell the merchant.';
+    parts.forEach(({ amount, vpa, reported }, i) => {
+      const card = row(el('parts'), 'article', '');
+      row(card, 'b', 'Part ' + (i+1) + ' · ' + money(amount));
+      row(card, 'span', vpa);
+      if (reported) { row(card, 'b', 'Reported · Do not pay again'); return; }
+      const pay = row(card, 'button', 'Pay ' + money(amount) + ' with UPI');
+      pay.className = 'pay';
+      pay.onclick = () => refresh(undefined, i);
+      // Recheck with the host on every handoff, even from an old open tab.
+      if (i === payIndex) {
+        const params = new URLSearchParams({pa:vpa,pn:name || vpa,am:String(amount),cu:'INR',tn:'SplitPay part '+(i+1)});
+        location.href = 'upi://pay?' + params.toString().replace(/\+/g, '%20');
+      }
+      row(card, 'button', 'I paid this part').onclick = () => {
+        if (confirm('Did your bank confirm ' + money(amount) + ' to ' + vpa + '? This sends a report to the merchant.')) refresh(i);
+      };
+    });
+    timer = setTimeout(() => refresh(), 15000);
+  } catch (error) {
+    el('notice').textContent = error.message === 'missing' ? 'Ask for the complete private link.' :
+      'Could not refresh. Check your connection and refresh before paying again.';
+  } finally { clearTimeout(timeout); el('refresh').disabled = false; pending = false; }
+}
+el('refresh').onclick = () => refresh();
+window.addEventListener('pageshow', () => refresh());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); else clearTimeout(timer); });

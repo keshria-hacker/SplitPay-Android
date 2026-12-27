@@ -2214,3 +2214,14 @@ html { touch-action: manipulation; }
 #latest-credit:not([hidden]), #order-alert:not([hidden]) {
   padding: 12px; border-left: 3px solid var(--ink); text-align: left; margin-bottom: 12px;
 }
+
+/* Remote checkout belongs to the current bill, separate from the LAN link. */
+#net-setup [hidden], #net-setup[hidden], #net-panel [hidden], #net-panel[hidden] { display:none; }
+#net-panel { text-align:left; padding-block:12px; margin-bottom:12px; border-bottom:1px solid var(--bdr); }
+#net-panel p, #net-setup p, #net-setup li { margin:10px 0; font-size:.9rem; line-height:1.5; overflow-wrap:anywhere; }
+#net-setup a { color:var(--ink); text-decoration:underline; }
+#net-setup summary { min-height:44px; padding-block:12px; font-weight:600; cursor:pointer; }
+#net-setup ol { padding-left:20px; }
+#net-setup label { display:block; font-weight:600; margin:12px 0 5px; }
+#net-setup input { width:100%; font-size:1rem; }
+#net-connect { margin-top:14px; }

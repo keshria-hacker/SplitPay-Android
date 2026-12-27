@@ -37,6 +37,7 @@ function openSettings() {
 function closeSettings() {
   if (!_settingsOpen) return;   // idempotent — back handler may race a tap
   _settingsOpen = false;
+  InternetCheckout.settingsClosed();
   closeFullModal('settings-modal');
 }
 
@@ -176,10 +177,11 @@ function renderSettingsInfo() {
 
 async function settingsClearAllData() {
   const ok = window.appConfirm
-    ? await appConfirm('Clear All Data', 'Delete pay history, receive history, saved UPI IDs, amounts and settings on this device? This can\u2019t be undone.', 'Delete All', 'Cancel')
+    ? await appConfirm('Clear All Data', 'Delete pay history, QR history, saved UPI IDs, amounts and settings? Orders remain. Close internet links first. Clearing settings disconnects the host. This can\u2019t be undone.', 'Delete All', 'Cancel')
     : confirm('Delete all saved data on this device?');
   if (!ok) return;
 
+  InternetCheckout.clear();
   try { Storage.clearAll(); } catch (e) {}
 
   // Native mirror prefs (theme/turbo/count) — keep the chosen UPI app!

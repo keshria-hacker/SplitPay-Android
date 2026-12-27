@@ -9,6 +9,7 @@ SplitPay runs on the merchant’s Android phone. A customer can scan a SplitPay 
 | Reusable business QR | Saved merchant profile, no order | SplitPay distributes parts. Ordinary UPI scanners see the primary ID. |
 | Fixed amount | Phone order book | SplitPay reads the complete plan from a camera scan or a shared PNG on any network. |
 | Browser on the same trusted Wi-Fi | Phone order book plus Android HTTP listener | Private order link served from port 8787 |
+| Browser on another network | Phone order book plus an expiring copy at a [private Worker](relay/README.md) | Private HTTPS link or browser QR |
 | Shared order book across devices | Optional Node gateway and SQLite | HTTPS gateway and order token |
 
 ## One request from creation to settlement
@@ -18,6 +19,12 @@ SplitPay runs on the merchant’s Android phone. A customer can scan a SplitPay 
 3. On the payer’s phone, [camera.js](app/src/main/assets/js/camera.js) decodes the request. The payer reviews the plan and approves each transfer in an external UPI app. A QR contains instructions, never proof of payment.
 4. For browser access the merchant turns on Wi-Fi sharing. [host.js](app/src/main/assets/js/host.js) calls the native [HostBridge](app/src/main/kotlin/com/splitpay/app/host/HostBridge.kt). [LanHost](app/src/main/kotlin/com/splitpay/app/host/LanHost.kt) keeps a bounded copy of shared orders in Android preferences. It serves a script-free page and accepts customer reports. The WebView drains the event queue by order ID and part number.
 5. A report sets an observation. Only matching bank evidence reconciles a part. A cancelled request hides its QR and revokes the hosted page’s payment actions. Previously copied offline QR images cannot be remotely revoked.
+
+## Internet checkout pilot
+
+[internet.js](app/src/main/assets/js/internet.js) records a random per-order token before publishing. The native gateway client keeps a separate encrypted Worker key bound to one workers.dev origin and refuses redirects. The HTTPS surface separates authenticated pairing, publication, status sync and closure from token-based view and report calls. A SQLite Durable Object serializes updates to each bill. The payer page checks the host again before handing off to UPI. A customer action reports an index only. Replaying a report leaves payment status unchanged.
+
+The local order view polls while open. The phone can be offline during collection, so remote status can lag. Acknowledged close removes the plan, keeping a retry marker until cleanup. Internet publication expires in 30 minutes. The 24-hour recovery deadline starts at publication. The monthly cost depends on the owner’s Cloudflare plan and usage.
 
 ## Sharing and credit evidence
 

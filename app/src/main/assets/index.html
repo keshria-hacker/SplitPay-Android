@@ -734,6 +734,12 @@
     <div class="qr-name" id="gq-name">Payment request</div>
     <div id="gq-total"></div>
     <div class="qr-sub"  id="gq-sub"></div>
+    <div id="net-panel" hidden>
+      <button class="btn btn-pri btn-full" id="net-share" onclick="InternetCheckout.share()">Set up internet link</button>
+      <p class="m-hint" id="net-info" role="status"></p>
+      <button class="btn btn-ghost btn-full" id="net-stop" onclick="InternetCheckout.stop()" hidden>Close internet link</button>
+
+    </div>
     <div class="qrbox" id="gq-code">
       <canvas id="gq-canvas" role="img" aria-label="Payment request QR code"></canvas>
     </div>
@@ -1008,6 +1014,26 @@
         <button onclick="applyTheme('dark')" data-choice="dark">Dark</button>
       </div>
     </div>
+      <details id="net-setup" class="set-card" hidden>
+        <summary>Internet hosting <span class="ch-tag">Optional</span></summary>
+        <p id="net-status" role="status"></p>
+        <div id="net-pair">
+          <p>Send private browser links to customers on other networks. Use your own Cloudflare account. Free plans have limits. You can set this up from a phone.</p>
+          <ol>
+            <li>Open <a href="https://dash.cloudflare.com/">Cloudflare</a> → Workers &amp; Pages. Import your <a href="https://github.com/keshria-hacker/SplitPay-Android/tree/development">SplitPay fork</a>. Select the development branch with <code>wrangler.jsonc</code>. Use the repository root, no build command and <code>npx wrangler deploy</code>.</li>
+            <li>Copy a new key below. In the Worker’s Settings, add a secret named <code>SPLITPAY_KEY</code>, paste your key and deploy. Keep this key private.</li>
+            <li>Paste the Worker address below and connect once. If already set up, use the existing key.</li>
+          </ol>
+          <button class="btn btn-ghost btn-full" onclick="InternetCheckout.generateKey()">Create &amp; copy private key</button>
+          <label for="net-url">Worker address</label>
+          <input type="url" id="net-url" placeholder="https://shop.example.workers.dev" autocomplete="off" spellcheck="false">
+          <label for="net-key">Private setup key</label>
+          <input type="password" id="net-key" autocomplete="off" maxlength="64">
+          <button class="btn btn-pri btn-full" id="net-connect" onclick="InternetCheckout.pair()">Connect host</button>
+        </div>
+        <button class="btn btn-ghost btn-full" id="net-disconnect" onclick="InternetCheckout.forget()" hidden>Disconnect host</button>
+      </details>
+
     <!-- ── DEFAULT UPI APP ─────────────────────────────────────── -->
     <div class="set-card">
       <div class="set-card-title">
@@ -1082,7 +1108,7 @@
         </div>
         <div class="about-hero-title">SplitPay</div>
         <div class="about-hero-tag">One bill, clear payment steps.</div>
-        <div class="about-version-chip">Version 1.3.1 · Built for India</div>
+        <div class="about-version-chip">Version 1.3.2 · Built for India</div>
       </div>
 
       <div class="about-section">
@@ -1173,7 +1199,7 @@
       <div class="set-card guide">
         <p><b>At the counter</b> · Open Receive, add your UPI IDs and tap Done. Enter the bill, add an invoice number and tap Create order QR. For a reusable sign, use Business QR instead.</p>
         <p><b>By message</b> · Share QR image works without hosting. The customer saves the picture and opens Pay → Choose image in SplitPay. Other UPI apps may see only the first account. Anyone with the image can read the note and account details.</p>
-        <p><b>Browser checkout</b> · On the same trusted Wi-Fi, start sharing on the order and send the link. For different networks, a reachable HTTPS gateway is required for browser links.</p>
+        <p><b>Browser checkout</b> · On the same trusted Wi-Fi, start sharing on the order and send the link. For different networks, open Settings → Internet hosting. Connect your own Cloudflare Worker once, then use Share internet link. Your customer has 30 minutes. Reopen Orders to collect reports within 24 hours. Close the link to stop new requests.</p>
         <p><b>Before delivery</b> · Open Orders and compare each part with the bank credit. Alerts and customer reports can be wrong. An image alone sends no updates. For a pending transfer, check the bank before retrying.</p>
         <details id="offline-doc"><summary>Read the full README offline</summary><pre></pre></details>
       </div>
@@ -1365,7 +1391,7 @@
 
         <details class="faq-item">
           <summary class="faq-q">Can I use SplitPay without an internet connection?</summary>
-          <div class="faq-a">Yes — everything except the optional Check for updates button in About works offline. That button asks GitHub for the latest release; no payment data is sent. UPI links are handed to your UPI app through Android intents, not over the network.</div>
+          <div class="faq-a">You can plan payments and create local QRs offline. Transfers generally need network access. Internet links, connected gateways and checking for updates need internet access.</div>
         </details>
 
         <details class="faq-item">
@@ -1408,7 +1434,7 @@
           <div class="pi-icon ok"><svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg></div>
           <div class="pi-body">
             <div class="pi-title">No server by default</div>
-            <div class="pi-desc">SplitPay has no SplitPay-operated server, API, or account. Outbound requests happen only when you choose them: the optional update check in About, and order hosting against a gateway you configure. Hosting on your own Wi-Fi stays on the local network. Payment logic and all app data otherwise stay on your phone.</div>
+            <div class="pi-desc">Phone orders stay local by default. Sharing an internet link sends the business name, UPI destinations, amounts and part status to your Worker. Anyone with the link can view and report parts until it closes. Connected gateways and update checks also use the network.</div>
           </div>
         </div>
 
@@ -1460,7 +1486,7 @@
         </div>
         <div>
           <div style="font-weight:700;font-size:0.9rem;">SplitPay</div>
-          <div style="font-size:0.78rem;color:var(--ink3);margin-top:2px;">Version 1.3.1 · Made in India 🇮🇳</div>
+          <div style="font-size:0.78rem;color:var(--ink3);margin-top:2px;">Version 1.3.2 · Made in India 🇮🇳</div>
           <div style="font-size:0.74rem;color:var(--ink3);margin-top:6px;font-style:italic;">Not affiliated with NPCI, RBI, or any bank.</div>
         </div>
       </div>
@@ -1513,6 +1539,7 @@
 <script src="js/merchant.js"></script>
 <script src="js/gateway.js"></script>
 <script src="js/host.js"></script>
+<script src="js/internet.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/settings.js"></script>
   <script src="js/about.js"></script>

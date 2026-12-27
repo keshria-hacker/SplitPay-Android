@@ -37,3 +37,7 @@ app/build/
 
 # Local reference material (do not push)
 /YouPI-PG-main/
+
+# Cloudflare local state and secrets
+.wrangler/
+.dev.vars*

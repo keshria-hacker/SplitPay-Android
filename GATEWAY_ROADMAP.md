@@ -1,10 +1,10 @@
 # SplitPay phone-first gateway roadmap
 
-**Proposal for development at 7bb7cfc.** Start with a merchant who has one Android phone and no computer. Keep Pay and Receive usable without registration, an inbox connection, a subscription or a public server. Add advanced features under Orders and Settings. A laptop remains optional.
+**Development roadmap · Android beta 1.3.2.** Start with a merchant who has one Android phone and no computer. Keep Pay and Receive usable without registration, an inbox connection, a subscription or a public server. Add advanced features under Orders and Settings. A laptop remains optional.
 
 ## Android version targets
 
-The current development build is **1.3.1** (code **5**). The following milestones are proposals. Release each only after its exit tests pass. Increment the Android build code for every distributed build, including patches. The optional gateway and OpenAPI contract have independent versions.
+The current development build is **1.3.2** (code **6**). The following milestones are proposals. Release each only after its exit tests pass. Increment the Android build code for every distributed build, including patches. The optional gateway and OpenAPI contract have independent versions.
 
 | Target | Phase | Main deliverable |
 |---|---|---|
@@ -13,6 +13,19 @@ The current development build is **1.3.1** (code **5**). The following milestone
 | 1.6.0 | 3 | Phone reconciliation, group bills and reports |
 | 1.7.0 | 4 | Optional identity, permissions and observers |
 | 2.0.0 | 5 | Online checkout and merchant SDK |
+
+## Internet checkout pilot in 1.3.2
+
+A merchant receiving a remote order can keep the Android ledger and share a browser link across carriers. This is an early part of phase 5. Phases 1–5 remain open.
+
+| Step | What the merchant does | What has been verified |
+|---|---|---|
+| Set up once | Deploy the [checkout Worker](relay/README.md) and connect it under **Settings → Internet hosting** | Local Wrangler runtime and deployment dry run. No shared public host is provisioned |
+| Send a bill | **Receive → Create order QR → Share internet link**. Send privately or show the browser QR | Two browser sessions with a simulated Android transport, three ₹1,500 parts and two accounts |
+| Check a report | Reopen the order within 24 hours. Confirm each credit against a bank statement | Restarted browser session recovered one report. Repeated and concurrent reports stayed separate from reconciliation |
+| End access | Close the link or cancel the order. Reconnect and retry if the host is unreachable | Local cancellation blocked another handoff from an already-open page. Expiry is covered by clock-controlled tests |
+
+**Before public rollout** · Deploy to a merchant-controlled account, verify free-plan limits, test a physical Android install across carriers and check return from multiple UPI apps. Test closing during an outage, changing the host key and reopening an expired link. Review operational abuse limits. Complete the durable ledger and recovery work before relying on these orders as a sole business record.
 
 ## What counts as done
 
@@ -40,7 +53,7 @@ Preserve existing QR formats, 12-account support, ordinary scanners' primary-acc
 | Customer access and support | Guest QR and token links | 4 · Optional accounts, session switching, device enrollment, customer history, support threads, merchant resolution and appeal records |
 | WhatsApp verification | No provider integration verified | 4 · Optional approved OTP provider, retry limits, expiry, recovery and delivery diagnostics. Never ask for a bank OTP or UPI PIN |
 | Merchant administration | Gateway enrollment, accounts and console | 4 · Owner and staff roles, cashier restrictions, account activation, credential rotation, access logs, abuse review and recovery |
-| Remote checkout | LAN links and configurable HTTPS gateway | 5 · External checkout with health status, expiring links, safe return destinations, reconnect and remote revocation |
+| Remote checkout | LAN, configured HTTPS gateway and optional 30-minute Worker links | 5 · External checkout with health status, expiring links, safe return destinations, reconnect and remote revocation |
 | Developer integrations | OpenAPI, signed webhooks with replay, order streams | 5 · Versioned SDK, hosted checkout button, sandbox, delivery inspector, sample store and optional commerce adapters |
 | Operations and testing | Automated tests, gateway backups and health check | 5 · Redacted diagnostics, stale observer alerts, restore drill, isolated simulator and read-only integration tools |
 
@@ -48,9 +61,9 @@ Preserve existing QR formats, 12-account support, ordinary scanners' primary-acc
 
 ### 1. Keep every order and report
 
-[local.js](app/src/main/assets/js/local.js) limits writes to 50 orders and swallows storage errors. [LanHost.kt](app/src/main/kotlin/com/splitpay/app/host/LanHost.kt) keeps a separate bounded registry and an in-memory queue of 50 events. A report can survive in one view while the other misses it.
+[local.js](app/src/main/assets/js/local.js) now retains orders beyond 50 and fails visibly on write errors. A synthetic restart test covers 101 orders. The entire book still uses WebView storage and needs a transactional migration. [LanHost.kt](app/src/main/kotlin/com/splitpay/app/host/LanHost.kt) keeps a separate bounded registry and an in-memory queue of 50 events. A report can survive in one view while the other misses it.
 
-1. Write failing recovery tests for order 51, more than 50 pending events, process death before acknowledgment, duplicate submission, quota exhaustion and cancellation during a report.
+1. Extend the [recovery checks](server/test/local-host.test.js) with more than 50 pending LAN events, Android process death before acknowledgment, duplicate submission and cancellation during a report.
 2. Introduce one Android SQLite repository for phone orders, parts, attempts, evidence, links and a durable event queue. Keep amounts in integer paise. Give each event a stable ID. Write the report and event in one transaction before returning success. Acknowledge delivery only after applying it. Page the history.
 3. Adapt the WebView and LAN server to the same repository. Keep the browser-only adapter for tests and preserve the optional gateway contract. Gate new writes during migration. Import both existing stores once, compare IDs, amounts and part counts, flag disagreements and preserve the original data until verified. Never promote a report during migration.
 4. On low storage, fail visibly before displaying a new QR. Test backup recovery on a second phone without copying provider credentials. Revoke old links on restore. Previously evicted data may be unrecoverable.
@@ -77,7 +90,7 @@ Use provider-supported authorization and minimum permissions. Avoid browser inbo
 
 ### 5. Support online merchants
 
-Keep the private HTTP listener off the public internet. Use a separate HTTPS gateway for public checkout, integrations and continuous availability. A merchant can manage it from Android. Hosting, WhatsApp delivery and provider approvals can introduce costs. Publish prerequisites before enrollment. Keep example wallets and stores as isolated test clients. Real stored balances and money movement need separate provider and compliance review.
+Keep the private HTTP listener off the public internet. The [Worker pilot](relay/README.md) supports per-order links and reports. It requires one owner-managed deployment. It does not provide a managed service, SDK or automatic bank verification. Use a separate HTTPS gateway for public checkout, integrations and continuous availability. A merchant can manage it from Android. Hosting, WhatsApp delivery and provider approvals can introduce costs. Publish prerequisites before enrollment. Keep example wallets and stores as isolated test clients. Real stored balances and money movement need separate provider and compliance review.
 
 **Exit test.** Simulate duplicate webhooks, out-of-order callbacks, network loss, expired checkout, unauthorized redirects and key rotation. Exactly one fulfillment follows an eligible order. Test mode cannot modify live orders. Demonstrate recovery from a backup.
 

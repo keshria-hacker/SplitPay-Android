@@ -34,16 +34,16 @@ data), and — only when a merchant opts in — calls to a gateway they configur
 (see below). All state — UPI history, saved amounts, theme, the merchant's
 saved accounts — lives in the WebView's `localStorage` on the device,
 namespaced under the `sp_` prefix (`app/src/main/assets/js/storage.js`).
-Nothing is uploaded anywhere by this app. `AndroidManifest.xml` sets
+Publishing an internet link shares a limited bill with the configured Worker. `AndroidManifest.xml` sets
 `android:allowBackup="false"`, and `network_security_config.xml` disables
 cleartext (plain HTTP) traffic everywhere in the app itself.
 
-Two deliberate, opt-in features change that picture and are documented below:
+Optional network features include [internet links](relay/README.md),
 the **self-hosted gateway** (the app's hosting panel calls it **Self-hosted
 gateway**), which talks to a gateway the merchant hosts (native code, HTTPS
 only), and **Host on this phone**, which *listens* on the local Wi-Fi (plain
 HTTP, private network only). The offline pay/receive flow never depends on
-either.
+any of these services.
 
 That "no payment-data network calls" property is enforced by what the bundled HTML/
 CSS/JS actually reference, **not** by `network_security_config.xml`
@@ -272,3 +272,10 @@ third-party files:
 The native app's dependencies are the AndroidX / Material libraries
 declared in `app/build.gradle.kts`; keep those current via normal Gradle
 dependency updates.
+
+
+## Internet links
+
+Use only a Worker you control. The pairing key is visible during setup, including in the clipboard if copied. Clear the clipboard and protect your provider account. Android encrypts the saved Worker URL and key together using Keystore. The native bridge sends the key only to the paired HTTPS origin. A separate 192-bit random token authorizes viewing one bill and reporting individual indices. Never share the setup key with a payer.
+
+Anyone with the full link can falsely report a part. The remote host sees the plan and can change the page it serves. Verify destinations independently and reconcile with bank evidence. No browser interaction authorizes fulfillment. Closing a link requires network acknowledgment. A disconnected phone cannot stop a transfer already handed to a UPI app. See [retention, key rotation and recovery](relay/README.md).

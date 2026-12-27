@@ -10,7 +10,7 @@ SplitPay is an Android UPI utility with two modes:
 | **Pay** | Anyone paying a large UPI bill | A guided sequence of small `upi://pay` transactions, each ≤ ₹1,999 |
 | **Receive** | A merchant or anyone collecting money | One QR code that encodes up to 12 UPI accounts |
 
-Everything runs on the device. There is no account, no analytics and no SplitPay-operated server; merchant payment requests are hosted in the app itself (`local.js`). Nothing leaves the device unless you choose it: the optional "check for updates" call to GitHub in About, calls to a gateway URL you configure yourself, and the optional **Host on this phone** switch, which serves a payer page over the local Wi-Fi only (port 8787; an inbound listener on your private network, never the internet).
+The default order book runs on the device. There is no account, no analytics and no SplitPay-operated server; merchant payment requests are hosted in the app itself (`local.js`). Nothing leaves the device unless you choose it: the optional "check for updates" call to GitHub in About, internet checkout through your own Worker, calls to a gateway URL you configure yourself, and the optional **Host on this phone** switch, which serves a payer page over the local Wi-Fi only (port 8787; an inbound listener on your private network, never the internet).
 
 ---
 
@@ -46,7 +46,9 @@ For a component map and data flow see [Architecture](ARCHITECTURE.md).
 
 For a remote bill, create an order on this phone and tap **Share QR image**. The payer saves it, opens **Pay → Choose image** and checks all destinations before authorising each transfer. The picture cannot send reports or be revoked. After the first report the app hides the full-bill QR. Use **Orders** to check remaining amounts.
 
-For browser checkout on different networks, connect a reachable HTTPS gateway under **Receive → Wi-Fi, bank alerts & order storage → Order storage** before creating the request. Share the order link privately. Check **History → Receive history** for daily totals and **Review orders** for individual bills.
+For a customer without SplitPay on another network, connect a [private checkout Worker](relay/README.md) under **Settings → Internet hosting**. Create an order on this phone, tap **Share internet link**, then send the link or show the new browser QR. Reports arrive while viewing the order and can be recovered for 24 hours from initial publication. A link expires after 30 minutes. Confirm successful closure before disconnecting.
+
+For an entire shared order book across devices, connect a reachable HTTPS gateway under **Receive → Wi-Fi, bank alerts & order storage → Order storage** before creating the request. Share the order link privately. Check **History → Receive history** for daily totals and **Review orders** for individual bills.
 
 - Store a business name and up to **12 UPI IDs** on the device.
 - Add accounts by typing, pasting several at once, or scanning an existing QR.
@@ -206,7 +208,7 @@ Every generated plain merchant QR is logged to Receive history as a **creation**
 6. On a gateway, the same operations plus enrollment, account editing, a webhook delivery log with replay, and a CSV export are available in its server-rendered console at `/admin` — no terminal needed.
 7. On a gateway, the order QR's token also opens a **payer page** (`/o/<token>`): the plan, a claim form and, after claiming, a receipt. It is server-rendered, needs no JavaScript, and is for a payer who does not have SplitPay installed. Those claims are the same alert-level evidence as in-app claims.
 
-With **this phone** as host there is no shared server, so a payer's confirmation cannot travel back **unless Host on this phone is on**: then a payer on the same Wi-Fi can open `http://<phone-ip>:8787/o/<token>` in any browser, pay a part via its UPI link and report it (optional 12-digit UTR). That report arrives on the phone as an alert and moves the part to **Reported**; **Report payment** re-syncs the order so the payer's open page shows it. Either way only pasted statement lines (or gateway reconciliation) become **Reconciled**.
+An offline picture sends no reports. For a browser on the same trusted network enable **Wi-Fi sharing**. then a payer on the same Wi-Fi can open `http://<phone-ip>:8787/o/<token>` in any browser, pay a part via its UPI link and report it (optional 12-digit UTR). That report arrives on the phone as an alert and moves the part to **Reported**; **Report payment** re-syncs the order so the payer's open page shows it. Either way only pasted statement lines (or gateway reconciliation) become **Reconciled**.
 
 ##### Host on this phone (same Wi-Fi)
 
@@ -345,7 +347,7 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 
 1. **Pay** — `screens.js` (payee, amount) → `split.js` (plan) → `runner.js` → `mkLink()` → `payWithUpi()` (Manual/Turbo) or an `<a href="upi://…">` navigation → `SplitPayWebViewClient` → `UpiLauncher` → UPI app → result → `onUpiResult` → confirmation sheet → `finish()` → `storage.js`.
 2. **Receive** — `merchant.js` → `UpiQr.build()` → qrcodejs matrix → canvas/poster/share; with Notification Access, `PaymentNotificationService` → `onPaymentReceived` → live observed-credits card. For payment requests, `gateway.js` dispatches to the chosen host: `local.js` keeps the order, parts and slots on the phone (the QR carries the plan), or the optional gateway stores them server-side; credits on the open order are reported as alerts and close that part's slot, and the order screen previews and commits statement matches. When **Host on this phone** is running, `host.js` shares the order with the native host and polls its claim queue; a payer's browser report moves the part to Reported and syncs back to the payer page.
-3. **Data** — `storage.js` writes history and preferences; `settings.js` writes the UPI app choice through the bridge. `about.js`'s GitHub release check is the only outbound request in the offline app; `gateway.js` adds calls to a merchant-configured gateway only when the merchant chooses it as the order host. Host on this phone adds no outbound calls: it is a local listener (`LanHost.kt`) that payers on the same Wi-Fi reach.
+3. **Data** — `storage.js` writes history and preferences; `settings.js` writes the UPI app choice through the bridge. `about.js`'s GitHub release check is the only outbound request in the offline app; `gateway.js` adds calls to a merchant-configured gateway only when the merchant chooses it as the order host. The internet link feature uses a separate Worker through the native HTTPS client. Host on this phone adds no outbound calls: it is a local listener (`LanHost.kt`) that payers on the same Wi-Fi reach.
 4. **Browser mode** — without `window.AndroidBridge`, `bridge.js` falls back to `navigator.clipboard`, `navigator.share`, `<a download>` and native `confirm`/`prompt`.
 
 - **UI:** vanilla HTML/CSS/JS with no build step, served from bundled assets. It also runs in a normal browser, where `bridge.js` falls back to `navigator.clipboard`, `navigator.share`, `<a download>` and native `confirm`/`prompt`.

@@ -1069,14 +1069,16 @@ const Gateway = (() => {
     // An offline plan always contains every part. Sharing it again can
     // prompt a second payment for a part that was already reported.
     const started = isLocalHost() && order.parts.some(p => p.status !== 'PENDING');
-    if (closed || started) {
+    const online = order.internet && !order.internet.finished && order.internet.expires > Date.now();
+    const qrUri = online ? order.internet.origin + '/#' + order.internet.token : order.orderUri;
+    if (closed || ((started || order.internet) && !online) || order.partsObserved === order.parts.length) {
       releaseOrderQr();
-    } else if (!_paintedOrderUri || _paintedOrderUri !== order.orderUri) {
+    } else if (!_paintedOrderUri || _paintedOrderUri !== qrUri) {
       // The existing canvas is the cache. Never keep a second copy of the matrix.
       try {
-        const mat = _mQrMatrix(order.orderUri);
+        const mat = _mQrMatrix(qrUri);
         _mPaintQr($('gq-canvas'), mat, Math.max(4, Math.ceil(720 / (mat.n + 8))), 4);
-        _paintedOrderUri = order.orderUri;
+        _paintedOrderUri = qrUri;
       } catch (_) {
         releaseOrderQr();
         toast('Could not draw this order QR. Try fewer receiving accounts.', true);
@@ -1089,6 +1091,8 @@ const Gateway = (() => {
     setText('gq-sub',
       order.parts.length + (order.parts.length > 1 ? ' parts' : ' part') + ' · ' + order.id);
     setText('gq-note', closed ? _statusLabel(order.status) + ' · Do not pay again' :
+      online ? (order.partsObserved === order.parts.length ? 'All parts reported. Check your bank.' : 'Scan with the phone camera to open the browser checkout.') :
+      order.internet ? 'Review this link before collecting any remaining balance.' :
       started ? 'Check the reported parts before collecting any balance. The original QR requests the full bill.' :
       order.note || ($('gq-code').style.display === 'none' ? 'QR unavailable' : 'Scan with SplitPay to pay.'));
     setText('gq-status', _statusLabel(order.status));
@@ -1133,15 +1137,16 @@ const Gateway = (() => {
 
   function _renderSharing(order) {
     const local = isLocalHost() && order.status !== 'CANCELLED';
-    const supported = local && typeof LanHost !== 'undefined' && LanHost.available();
+    const supported = local && !order.internet && typeof LanHost !== 'undefined' && LanHost.available();
     // Keep an existing payer page up to date after final reconciliation.
     const open = order.status !== 'RECONCILED';
     const running = supported && _hostOn();
     if (running && !order.token) order.token = LanHost.shareOrder(order);
     if (local && !running) order.token = '';
-    const link = paymentLink(order);
+    const link = order.internet ? '' : paymentLink(order);
+    if (typeof InternetCheckout !== 'undefined') InternetCheckout.render(order);
     const send = $('gq-send');
-    if (send) send.hidden = !(local && open && _paintedOrderUri);
+    if (send) send.hidden = !!order.internet || !(local && open && _paintedOrderUri);
     setText('gq-link-help', local
       ? 'Only for customers on this Wi-Fi. Send the link privately.'
       : 'Anyone with this link can view and report parts. Customers need access to your gateway.');
@@ -1237,6 +1242,7 @@ const Gateway = (() => {
       await _closeOpenSlots();
       renderMerchantOrder();
       toast('Order cancelled');
+      if (_merchantOrder.internet) await InternetCheckout.stop(_merchantOrder);
     } catch (err) {
       toast(err.message, true);
     }
@@ -1416,6 +1422,8 @@ const Gateway = (() => {
   loadConfig();
 
   return Object.freeze({
+    internetPair: (url, key) => invoke('internetPair', [url, key]),
+    internetCall: (url, action, body) => invoke('internetCall', [url, action, JSON.stringify(body)]),
     available, isConnected, config, loadConfig, connect, disconnect, test,
     isOrderQr, attachToPayFlow, attachLocalOrder, fetchOrder, claimPart, reportPart, observedCredit, applyHostEvents,
     hostMode, isLocalHost, canHostOrders, setHost, markPartPaid,

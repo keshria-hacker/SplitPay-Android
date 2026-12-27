@@ -23,8 +23,8 @@ android {
         // an already-installed build; versionName is the human-facing version
         // and must be kept in step with the two chips in index.html's About
         // screen (they are hardcoded) and with the release tag on GitHub.
-        versionCode   = 5
-        versionName   = "1.3.1"
+        versionCode   = 6
+        versionName   = "1.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
