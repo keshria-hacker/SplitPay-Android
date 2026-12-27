@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS orders (
   note              TEXT NOT NULL DEFAULT '',
   token             TEXT NOT NULL UNIQUE,
   status            TEXT NOT NULL,
+  group_id          TEXT,
   created_at        TEXT NOT NULL,
   updated_at        TEXT NOT NULL
 );
@@ -95,6 +96,23 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_merchant_ref
   ON orders(merchant_id, merchant_order_id)
   WHERE merchant_order_id IS NOT NULL;
+
+/* A group bill is one merchant request that several people pay in shares.
+   Every share becomes an ordinary order (with its own token, parts and public
+   payer page), so the existing evidence, session and reconciliation rules
+   apply unchanged to each participant. */
+CREATE TABLE IF NOT EXISTS group_bills (
+  id                TEXT PRIMARY KEY,
+  merchant_id       TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
+  merchant_group_id TEXT,
+  total_paise       INTEGER NOT NULL,
+  note              TEXT NOT NULL DEFAULT '',
+  created_at        TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_group_bills_merchant_ref
+  ON group_bills(merchant_id, merchant_group_id)
+  WHERE merchant_group_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS parts (
   order_id      TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
@@ -112,6 +130,19 @@ CREATE TABLE IF NOT EXISTS parts (
   reconciled_at  TEXT,
   PRIMARY KEY (order_id, part_no)
 );
+
+CREATE TABLE IF NOT EXISTS group_participants (
+  group_id   TEXT NOT NULL REFERENCES group_bills(id) ON DELETE CASCADE,
+  position   INTEGER NOT NULL,
+  name       TEXT NOT NULL,
+  share_paise INTEGER NOT NULL,
+  order_id   TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_participants_order
+  ON group_participants(order_id);
 
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
   id              TEXT PRIMARY KEY,
@@ -170,6 +201,14 @@ const PART_COLUMNS = [
 ];
 
 function migrate(db) {
+  // Group bills arrived after the first orders shipped. Add the link column
+  // to an existing database before any query or index refers to it.
+  const orderColumns = new Set(db.prepare('PRAGMA table_info(orders)').all().map(c => c.name));
+  if (!orderColumns.has('group_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN group_id TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_orders_group ON orders(group_id)');
+
   const have = new Set(db.prepare('PRAGMA table_info(parts)').all().map(c => c.name));
   const added = [];
   for (const [name, decl] of PART_COLUMNS) {

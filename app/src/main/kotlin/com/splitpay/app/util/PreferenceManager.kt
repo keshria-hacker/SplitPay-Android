@@ -88,6 +88,13 @@ class PreferenceManager private constructor(private val prefs: SharedPreferences
         }
     }
 
+    // ─── On-phone order host (LAN) ─────────────────────────────────
+
+    /** Orders shared with the on-phone LAN host, as a JSON object keyed by order id. */
+    var lanOrders: String
+        get() = prefs.getString(KEY_LAN_ORDERS, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_LAN_ORDERS, value) }
+
     // ─── Onboarding ───────────────────────────────────────────────
 
     var hasSeenOnboarding: Boolean
@@ -115,6 +122,7 @@ class PreferenceManager private constructor(private val prefs: SharedPreferences
         private const val KEY_ONBOARDED = "onboarded"
         private const val KEY_GATEWAY_URL = "gateway_url"
         private const val KEY_GATEWAY_MERCHANT = "gateway_merchant_id"
+        private const val KEY_LAN_ORDERS = "lan_host_orders"
 
         @Volatile private var _instance: PreferenceManager? = null
 

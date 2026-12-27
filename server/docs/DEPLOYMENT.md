@@ -14,8 +14,13 @@ server-side orders, payer claims and statement reconciliation needs it.
 | Shape | Good for | Needs |
 |---|---|---|
 | `docker compose` | most self-hosters, one command | Docker + a TLS proxy |
-| `node src/index.js` (systemd) | a VPS without Docker | Node **22.13+** |
+| `npm start` (systemd) | a VPS or PC without Docker | Node **22.13+** |
+| Android phone (Termux) | no computer at all | Termux + Node **22.13+** |
 | Any PaaS that runs a container | managed hosting | a persistent volume |
+
+For the shortest PC and phone-only walkthrough, including same-Wi-Fi links,
+Termux and HTTPS tunnels, see [`SELF-HOST.md`](SELF-HOST.md). This file covers
+the production deployment details.
 
 Everything the server reads is in [`../.env.example`](../.env.example); a test
 fails if the template and the code drift apart.
@@ -41,8 +46,7 @@ only delays promotions when nobody is calling the API.
 
 ```bash
 cd server
-cp .env.example .env
-# edit .env: paste the token
+npm run setup             # creates .env with a random admin token (or edit .env yourself)
 docker compose up -d
 docker compose logs -f
 ```
@@ -83,8 +87,8 @@ ports:
 
 ```bash
 cd server
-cp .env.example .env          # set SPLITPAY_ADMIN_TOKEN
-npm start
+npm run setup                 # creates .env with a random SPLITPAY_ADMIN_TOKEN
+npm start                     # loads .env automatically
 ```
 
 There is no `npm install` step — the service has no dependencies.
@@ -127,9 +131,11 @@ readers, not two writers in different processes.
 1. Open `https://pay.example.com/admin`.
 2. Sign in with `SPLITPAY_ADMIN_TOKEN`.
 3. Enroll the merchant — the API key and webhook secret are shown **once**.
-4. Paste the key into the app: **Receive → Connected mode** (URL, merchant ID, key).
+4. Paste the key into the app: **Receive → Order hosting → Self-hosted gateway** (URL, merchant ID, key).
 5. Add the merchant's receiving UPI IDs under **Accounts** (first line is primary).
-6. Create an order from the console or from the app's **Payment request** card.
+6. Create an order from the console or from the app's **Payment request** card;
+   use **Groups** for one bill split between named people, and **Reports** for
+   the daily close.
 
 `GET /healthz` returns `{"ok":true}` with no authentication. `GET /` redirects
 to `/admin`. A machine-readable API contract lives in
@@ -194,6 +200,9 @@ the pre-upgrade backup: an older binary does not understand newer columns.
 ## 7. Watching it
 
 - **Health:** `GET /healthz` — use it for the proxy's upstream check.
+- **Console → Reports:** IST date-ranged daily close, unreconciled parts and a
+  part-level CSV for the accountant. **Console → Groups** shows each group's
+  participants, private payer links and parts.
 - **Console → Webhooks:** last error per delivery, attempts, and a replay button.
   `PENDING` rows past their `next_attempt_at` mean the dispatcher is stuck.
 - **Logs:** one line at startup with the console URL, plus `[gateway]` stack
@@ -201,6 +210,9 @@ the pre-upgrade backup: an older binary does not understand newer columns.
   you need an access trail.
 - **Rate limits:** `SPLITPAY_RATE_LIMIT` (default 240/min per IP) is applied to
   the API and console. Login attempts have their own 10-per-15-minutes limit.
+  The payer page carries its own per-IP limiters: 30 views/min, 10 claim posts
+  an hour and 5 slot actions an hour; each answers `429` with `Retry-After`
+  (60 or 3600 seconds).
 - **Sessions:** `SPLITPAY_SESSION_SWEEP_MS` (default 5000) is the background
   sweep for the 5-minute/30-second payment-session clocks. A session left
   `ACTIVE` or `PROCESSING` past its deadline is normal until the next sweep;

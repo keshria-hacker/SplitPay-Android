@@ -16,12 +16,14 @@ Last checked against `server/` on this branch:
 
 | Workstream | Status | Notes |
 |---|---|---|
-| WS-1 · stop losing evidence | **Partial** | payer claims carry `evidenceLevel` 1 and optional UTR/txn refs; the app-side pending-run persistence is still open (WS-3) |
+| WS-1 · stop losing evidence | **Shipped** | payer claims carry `evidenceLevel` 1 and optional UTR/txn refs; pending-run persistence ships under WS-3 |
 | WS-2 · merchant console | **Shipped (2a), partial (2b)** | `/admin` covers login, overview, orders/parts, merchants, accounts, statements, webhooks and CSV export; the app's Orders screen and today totals also ship |
-| WS-3 · runs that survive | **Not built** | no `sp_run` pending-run record yet |
+| WS-3 · runs that survive | **Shipped** | `sp_run` pending-run record, resume banner, discard, and report dedupe on resume |
 | WS-4 · statement import | **Shipped** | CSV/TSV aliases, ₹/commas, debits, warnings, 1000-row cap, dry-run preview, same matcher for the app and console |
 | WS-5 · customer page | **Shipped** | `GET /o/:token`, server-drawn QR, claim form, receipt, `?format=json`, no JS, strict CSP |
-| WS-6 · daily close and export | **Partial** | console CSV export and today's claimed/reported/reconciled totals; no date-ranged summary API |
+| WS-6 · daily close and export | **Shipped** | `GET /api/v1/summary`, `GET /api/v1/export.csv` (part-level, IST range), console **Reports** page with unreconciled parts |
+| Group bills · one bill, many payers | **Shipped** | 2–20 participants (equal/custom/weighted), private app-compatible payer links, group reconciliation with ambiguity guard, cancel + webhooks, console **Groups** |
+| Self-host setup · PC and phone | **Shipped** | `npm run setup` writes `.env` once with a random admin token; `npm start` loads it and prints the console and LAN URLs; `server/docs/SELF-HOST.md` |
 | WS-7 · order lifecycle | **Partial** | create/cancel; no expiry/void/dispute flow |
 | WS-8 · merchant device pairing | **Not built** | alerts only, no HMAC pairing |
 | WS-9 · polish | **Ongoing** | theme refresh and accessibility fixes land incrementally |
@@ -104,7 +106,7 @@ Grounded in the current tree.
   `mc`; no `cu`, no `tr`, no copied dynamic params (`mkLink()` in `runner.js`).
 - The fraud-warning fix is real: explicit package + awaited `ActivityResultLauncher`
   (`MainActivity.upiPaymentLauncher`), not a fire-and-forget intent.
-- Connected mode already has the right security posture: HTTPS-only, key in Android Keystore
+- The self-hosted gateway (called Connected mode in this doc) already has the right security posture: HTTPS-only, key in Android Keystore
   (`SecretStore`), key never enters the WebView (`GatewayClient`), payer paths need only the
   order token.
 - The gateway's trust model is the correct one: `OBSERVED` is an alert, `RECONCILED` is a

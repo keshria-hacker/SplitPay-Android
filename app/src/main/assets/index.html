@@ -634,32 +634,56 @@
     <p class="m-hint">The <b>first</b> account is the primary. Ordinary UPI apps that scan your QR pay only that one — so put your main account first.</p>
   </div>
 
-  <!-- OPTIONAL: SplitPay Gateway (connected mode) -->
+  <!-- Order hosting: this phone (default) or an optional self-hosted gateway -->
   <details class="card m-details" id="gw-card">
-    <summary>Connected mode <span class="ch-tag">optional</span></summary>
+    <summary>Order hosting <span class="ch-tag">optional</span></summary>
     <p class="m-hint" style="margin-top:8px;">
-      Connect a self-hosted SplitPay Gateway to create real orders, watch reported
-      parts live, and reconcile them against a bank statement. Your merchant key is
-      stored in the Android Keystore and never leaves native code. HTTPS only.
+      Choose where payment requests live. <b>This phone</b> needs no setup:
+      orders and their slots are kept in the app, and the QR carries the plan
+      so the payer works offline. <b>Self-hosted gateway</b> shares one order
+      book between devices, at the cost of running the server in
+      <code>server/</code>. To let a payer on the same Wi-Fi open an order in a
+      browser, turn on <b>Host on this phone</b> below.
     </p>
-    <div class="fld">
-      <label class="lbl" for="gw-url">Gateway URL</label>
-      <input type="url" id="gw-url" placeholder="https://pay.example.com" autocomplete="off" spellcheck="false">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+      <button class="btn btn-ghost btn-sm gw-host on" id="gw-host-local" aria-pressed="true"
+              onclick="gwHostLocal()">This phone</button>
+      <button class="btn btn-ghost btn-sm gw-host" id="gw-host-server" aria-pressed="false"
+              onclick="gwHostServer()">Self-hosted gateway</button>
     </div>
-    <div class="fld">
-      <label class="lbl" for="gw-mid">Merchant ID</label>
-      <input type="text" id="gw-mid" placeholder="12 hex characters" autocomplete="off" spellcheck="false" maxlength="12">
-    </div>
-    <div class="fld">
-      <label class="lbl" for="gw-key">Merchant API key</label>
-      <input type="password" id="gw-key" placeholder="spk_… (leave blank to keep the saved key)" autocomplete="off" spellcheck="false">
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button class="btn btn-pri btn-sm" onclick="gwSave()">Save connection</button>
-      <button class="btn btn-ghost btn-sm" onclick="gwTest()">Test</button>
-      <button class="btn btn-ghost btn-sm" onclick="gwDisconnect()">Disconnect</button>
+    <div id="gw-server-fields" style="display:none;">
+      <div class="fld">
+        <label class="lbl" for="gw-url">Gateway URL</label>
+        <input type="url" id="gw-url" placeholder="https://pay.example.com" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="fld">
+        <label class="lbl" for="gw-mid">Merchant ID</label>
+        <input type="text" id="gw-mid" placeholder="12 hex characters" autocomplete="off" spellcheck="false" maxlength="12">
+      </div>
+      <div class="fld">
+        <label class="lbl" for="gw-key">Merchant API key</label>
+        <input type="password" id="gw-key" placeholder="spk_… (leave blank to keep the saved key)" autocomplete="off" spellcheck="false">
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-pri btn-sm" onclick="gwSave()">Save connection</button>
+        <button class="btn btn-ghost btn-sm" onclick="gwTest()">Test</button>
+        <button class="btn btn-ghost btn-sm" onclick="gwDisconnect()">Disconnect</button>
+      </div>
     </div>
     <p class="m-hint" id="gw-msg" aria-live="polite" style="margin-top:10px;"></p>
+    <p class="m-hint" id="gw-host-note" aria-live="polite" style="display:none;margin-top:4px;"></p>
+
+    <!-- Host on this phone: LAN-only page for payers on the same Wi-Fi -->
+    <div id="host-box" class="host-box">
+      <div class="host-title lbl">Host on this phone (same Wi-Fi)</div>
+      <p class="m-hint host-msg" id="host-msg" aria-live="polite"></p>
+      <div id="host-url-row" class="host-url-row" style="display:none;">
+        <code id="host-url"></code>
+        <span class="host-port" id="host-port"></span>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="hostCopyUrl()">Copy</button>
+      </div>
+      <button class="btn btn-ghost btn-sm" type="button" id="host-toggle" aria-pressed="false" onclick="hostToggle()">Start hosting</button>
+    </div>
   </details>
 
   <!-- OPTIONAL: create a server-side order (connected mode only) -->
@@ -667,7 +691,7 @@
     <div class="ch">
       <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-send"/></svg>
       Payment request
-      <span class="ch-tag">connected</span>
+      <span class="ch-tag" id="gw-order-tag">this phone</span>
     </div>
     <div class="fld">
       <label class="lbl" for="gw-amt">Amount (₹)</label>
@@ -706,13 +730,13 @@
     </div>
     <p class="qr-note" id="mq-note"></p>
     <p class="m-hint warn" id="mq-dense" style="display:none;"></p>
-    <div id="m-notif-banner" style="margin-top:12px;font-size:0.85rem;padding:8px 12px;border-radius:8px;background:var(--card);border:1.5px solid var(--bdr);text-align:center;"></div>
+    <div id="m-notif-banner" class="notif-banner"></div>
   </div>
 
   <div class="card" id="mq-live-card" style="display:none;margin-top:12px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <span style="font-weight:700;font-size:0.95rem;">⚡ Live Payments Detected</span>
-      <span id="mq-live-count" class="badge" style="background:var(--ok);color:var(--bg);padding:2px 8px;border-radius:12px;font-size:0.8rem;">0</span>
+      <span id="mq-live-count" class="badge">0</span>
     </div>
     <div id="mq-live-list" style="display:flex;flex-direction:column;gap:8px;"></div>
   </div>
@@ -745,6 +769,10 @@
     </div>
     <p class="qr-note" id="gq-note"></p>
     <p class="m-hint" id="gq-observed" aria-live="polite"></p>
+    <p class="m-hint gq-host-link" id="gq-host-link" style="display:none;">
+      Payer link on this Wi-Fi — open it in any browser:
+      <a href="#" id="gq-host-url"></a>
+    </p>
   </div>
 
   <div class="card">
@@ -772,7 +800,7 @@
     <details class="m-details">
       <summary>Reconcile from a bank statement</summary>
       <p class="m-hint">Upload the CSV/TSV your bank exports, or paste one line per credit: <code>amount UTR</code>. UTR is optional but resolves equal-amount parts.</p>
-      <label class="btn btn-ghost btn-sm btn-full" for="gq-csv" style="margin-bottom:10px;">
+      <label class="btn btn-ghost btn-sm btn-full" id="gq-file-label" for="gq-csv" style="margin-bottom:10px;">
         <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-img"/></svg> Choose statement file
       </label>
       <input type="file" id="gq-csv" accept=".csv,.tsv,text/csv,text/tab-separated-values"
@@ -1064,8 +1092,9 @@
           merchants on UPI transactions above ₹2,000.
         </p>
         <p class="about-body-text" style="margin-top:10px;">
-          The app is entirely on-device: no servers, no sign-ups, no data uploaded anywhere. Your payment history
-          lives only on this phone.
+          No sign-ups, no accounts, no ads. Your payment history lives on this phone. By default orders stay
+          on-device; you can optionally host orders on a self-hosted gateway (see Receive mode → Order hosting),
+          and then only that order's plan is shared with the payer you invite.
         </p>
       </div>
 
@@ -1214,22 +1243,35 @@
       </div>
 
       <div class="about-section">
-        <div class="about-section-head">Connected mode (optional gateway)</div>
+        <div class="about-section-head">Order hosting (this phone or a gateway)</div>
         <p class="about-body-text">
-          A merchant who runs their own <b>SplitPay Gateway</b> can connect it in Receive mode. Payment requests
-          are then created server-side, so the payer's parts and accounts match exactly what the merchant will
-          reconcile. A reported part is only an alert; it becomes <b>reconciled</b> when the merchant matches it
-          against a bank statement. The merchant key is stored in the Android Keystore (never in the WebView),
-          all traffic is HTTPS, and SplitPay itself still operates no server.
+          Payment requests are <b>hosted on this phone by default</b>: Receive → Order hosting →
+          <b>This phone</b>. The order book, its slots and statement matching all live in the app, and
+          the QR carries the complete part plan — so a payer needs no server and no connection to load
+          it. A reported part is only an alert; it becomes <b>reconciled</b> when you match a statement
+          (paste lines) or the credits your phone already saw.
+        </p>
+        <p class="about-body-text" style="margin-top:10px;">
+          <b>Host on this phone</b> (same Wi-Fi) serves those orders from the app on your local
+          network at <code>http://&lt;phone-ip&gt;:8787/o/&lt;token&gt;</code>, so a payer nearby can
+          open a browser page with the same parts. It is local-only: plain HTTP on your private
+          network, never reachable from the internet.
+        </p>
+        <p class="about-body-text" style="margin-top:10px;">
+          A merchant who wants one order book across devices can instead host the optional
+          <b>SplitPay Gateway</b> (<code>server/</code>) on a laptop or server and pick
+          <b>Self-hosted gateway</b> in the same place. The merchant key is stored in the Android Keystore
+          (never in the WebView) and all traffic is HTTPS. SplitPay itself still operates no server.
         </p>
       </div>
 
       <div class="about-section">
-        <div class="about-section-head">Payment slots (Connected mode)</div>
+        <div class="about-section-head">Payment slots</div>
         <p class="about-body-text">
-          A slot is one customer's attempt at one part. Your gateway allows <b>one open slot per receiving
+          A slot is one customer's attempt at one part. Your order host allows <b>one open slot per receiving
           account</b>, so two parts paid to the same account cannot be in flight at the same time — the second
-          waits its turn. Slots are planned and timed by the gateway; the order screen only shows them.
+          waits its turn. On this phone the app runs the clocks itself; with a gateway the server does. The
+          order screen looks the same either way.
         </p>
         <p class="about-body-text" style="margin-top:10px;">
           <b>1. Open the order.</b> Receive → Orders → tap a request. Under <b>Parts</b> you'll see
@@ -1338,12 +1380,12 @@
 
         <details class="faq-item">
           <summary class="faq-q">Why can only one part use an account at a time?</summary>
-          <div class="faq-a">Connected mode opens a <b>payment slot</b> per part, and your gateway lets one slot stay open per receiving account. That keeps two attempts from landing on the same account at once, which is what would make an equal-amount pair impossible to tell apart in a bank statement. A second part for that account waits as <b>Queued</b> and is promoted when the first slot is observed, cancelled, failed or expires (5 minutes active, 30 seconds to confirm). Opening a slot is optional — paying a part does not require one.</div>
+          <div class="faq-a">A payment request opens a <b>payment slot</b> per part, and your order host lets one slot stay open per receiving account. That keeps two attempts from landing on the same account at once, which is what would make an equal-amount pair impossible to tell apart in a bank statement. A second part for that account waits as <b>Queued</b> and is promoted when the first slot is observed, cancelled, failed or expires (5 minutes active, 30 seconds to confirm). Opening a slot is optional — paying a part does not require one.</div>
         </details>
 
         <details class="faq-item">
           <summary class="faq-q">Does Receive history prove a customer paid?</summary>
-          <div class="faq-a">No. It is a log of QRs generated on this device, and an offline QR has no backend behind it, so SplitPay cannot see whether anyone scanned or paid one. Connected-mode orders are the exception: their reported/reconciled state lives on the merchant's own gateway. Either way, confirm credits in your bank or UPI app.</div>
+          <div class="faq-a">Not by itself. The plain merchant QR is a log of codes generated on this device, so SplitPay cannot see whether anyone scanned or paid one. A <b>payment request</b> is tracked, but its state is only as good as your evidence: reported parts come from your own taps or this phone's bank alerts, and a part is only <b>reconciled</b> when it matches a statement. Either way, confirm credits in your bank or UPI app.</div>
         </details>
 
         <details class="faq-item">
@@ -1371,7 +1413,7 @@
           <div class="pi-icon ok"><svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg></div>
           <div class="pi-body">
             <div class="pi-title">No server by default</div>
-            <div class="pi-desc">SplitPay has no SplitPay-operated server, API, or account. The only outbound request is the optional update check in About; payment logic and all app data stay on your phone.</div>
+            <div class="pi-desc">SplitPay has no SplitPay-operated server, API, or account. Outbound requests happen only when you choose them: the optional update check in About, and order hosting against a gateway you configure. Hosting on your own Wi-Fi stays on the local network. Payment logic and all app data otherwise stay on your phone.</div>
           </div>
         </div>
 
@@ -1379,7 +1421,7 @@
           <div class="pi-icon ok"><svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg></div>
           <div class="pi-body">
             <div class="pi-title">Local storage by default</div>
-            <div class="pi-desc">Your UPI history, payment records, merchant accounts, and preferences are saved to your device's local storage (localStorage) and stay on your phone. Only a merchant who deliberately enables Connected mode sends order data to the gateway they host; that merchant key is encrypted in the Android Keystore, not localStorage.</div>
+            <div class="pi-desc">Your UPI history, payment records, merchant accounts, hosted orders and preferences are saved to your device's local storage (localStorage) and stay on your phone. Only a merchant who deliberately switches order hosting to a gateway sends order data there; that merchant key is encrypted in the Android Keystore, not localStorage.</div>
           </div>
         </div>
 
@@ -1469,11 +1511,13 @@
 <script src="js/utils.js"></script>
 <script src="js/nav.js"></script>
 <script src="js/split.js"></script>
+<script src="js/local.js"></script>
 <script src="js/screens.js"></script>
 <script src="js/runner.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/merchant.js"></script>
 <script src="js/gateway.js"></script>
+<script src="js/host.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/settings.js"></script>
   <script src="js/about.js"></script>

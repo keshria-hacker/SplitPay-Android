@@ -267,6 +267,8 @@ class MainActivity : AppCompatActivity() {
         // Opt-in gateway client. Kept as its own JS interface so the merchant
         // API key is handled by native code only — see net/GatewayClient.kt.
         addJavascriptInterface(com.splitpay.app.net.GatewayClient(this@MainActivity), "SplitPayGateway")
+        // On-phone order host: LAN-only page a payer can open in their browser.
+        addJavascriptInterface(com.splitpay.app.host.HostBridge(this@MainActivity), "SplitPayHost")
         webViewClient  = SplitPayWebViewClient(this@MainActivity)
         webChromeClient = SplitPayWebChromeClient(this@MainActivity)
 

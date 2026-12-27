@@ -1,6 +1,8 @@
 # SplitPay Pay + Receive Deep Plan
 
 > **Scope:** Design a deep, uncompromising plan for users who both *pay* and *receive* through SplitPay, reusing ideas, code, design, algorithms, core and backend from `D:/projects/SplitPay/YouPI-PG-main`. No SplitPay invariants are weakened; YouPI core invariants remain intact.
+>
+> **Naming note:** this original design calls the optional gateway "Connected mode". The app now labels it **Self-hosted gateway** (Receive → Order hosting → Self-hosted gateway). Everything else about the design is unchanged.
 
 ## 0. Implementation status
 
@@ -15,8 +17,11 @@ actually ships today lives in [`server/`](server/README.md):
 | Payer receipt page, no JavaScript | **Built** | `GET /o/:token`, `src/payer-page.js` |
 | Statement reconciliation (CSV/TSV + entries), dry-run | **Built** | `POST /api/v1/orders/:id/reconcile`, `src/statement-parser.js` |
 | Signed webhooks + replay, SSE state stream, console, CSV export, backups | **Built** | `src/webhooks.js`, `src/admin.js`, `scripts/backup.mjs` |
-| Slot queue + 5 min / 30 s clocks | **Built (Phase 1)** | `server/src/sessions.js`, `payment_sessions` |
-| App-side session UI / countdowns | **Not built** | `app/` still launches parts directly |
+| Slot queue + 5 min / 30 s clocks | **Built** | `server/src/sessions.js`, `payment_sessions`, `app/src/main/assets/js/gateway.js` |
+| App-side session UI / countdowns | **Built** | `gateway.js` / `local.js` Payment slots block on the order screen |
+| Group bills (equal/custom/weighted, private links) | **Built** | `server/src/groups.js`, `/admin` Groups |
+| Daily close + part-level CSV | **Built** | `server/src/reports.js`, `/admin` Reports |
+| Self-host quick start (`npm run setup` / `npm start`) | **Built** | `server/scripts/init-env.mjs`, `server/docs/SELF-HOST.md` |
 | Observer pairing / HMAC device binding, attribution engine | **Not built** | alert reporting only |
 | Customer auth, checkout API, refunds, device binding | **Not built (Phase 3)** | explicitly out of scope for Phase 1 |
 | Multi-VPA / tenant grouping layer | **Not built (Phase 2)** | Phase 1 uses one ordered account list per merchant |

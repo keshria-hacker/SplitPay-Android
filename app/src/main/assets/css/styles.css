@@ -1146,8 +1146,9 @@ input:focus {
 }
 :root[data-theme="dark"] { --dark: 1; }
 
-/* Two separate, valid rules. (The original was one malformed rule —
-   `selector, @media {…}` — which browsers discard, so dark mode never applied.) */
+/* Explicit dark theme. The same token values appear once more under
+   `prefers-color-scheme: dark` below — CSS has no way to alias a block, so
+   the two must be kept in sync by hand. */
 :root[data-theme="dark"] {
   --bg:     #14161A;
   --surf:   #1C1F25;
@@ -1189,45 +1190,48 @@ input:focus {
   --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
 }
 
+/* System dark (no explicit data-theme): the same tokens as the block above.
+   Keep the two in sync. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-  --bg:     #14161A;
-  --surf:   #1C1F25;
-  --surf2:  #23272E;
-  --surf3:  #2B3038;
-  --surf4:  #343A44;
-  --glass:  rgba(20,22,26,0.94);
+    --bg:     #14161A;
+    --surf:   #1C1F25;
+    --surf2:  #23272E;
+    --surf3:  #2B3038;
+    --surf4:  #343A44;
+    --glass:  rgba(20,22,26,0.94);
 
-  --ink:    #E6E1D6;
-  --ink2:   #A9B3C0;
-  --ink3:   #8D98A3;
-  --bdr:    #C9C3B6;
-  --bdr2:   #333A44;
+    --ink:    #E6E1D6;
+    --ink2:   #A9B3C0;
+    --ink3:   #8D98A3;
+    --bdr:    #C9C3B6;
+    --bdr2:   #333A44;
 
-  --ok:         #6ABEAB;
-  --ok-mid:     #4FA090;
-  --ok-light:   #3D8E7E;
-  --ok-bg:      #132420;
-  --ok-bdr:     #254A43;
+    --ok:         #6ABEAB;
+    --ok-mid:     #4FA090;
+    --ok-light:   #3D8E7E;
+    --ok-bg:      #132420;
+    --ok-bdr:     #254A43;
+    --ok-contrast: #10221C;
 
-  --accent-rgb:  106,190,171;
-  --accent-glow: rgba(106,190,171,0.22);
+    --accent-rgb:  106,190,171;
+    --accent-glow: rgba(106,190,171,0.22);
 
-  --err:        #D07070;
-  --err-light:  #B85555;
-  --err-bg:     #261414;
-  --err-bdr:    #4A2525;
+    --err:        #D07070;
+    --err-light:  #B85555;
+    --err-bg:     #261414;
+    --err-bdr:    #4A2525;
 
-  --warn:       #C8982A;
-  --warn-bg:    #231B00;
-  --warn-bdr:   #4A3800;
+    --warn:       #C8982A;
+    --warn-bg:    #231B00;
+    --warn-bdr:   #4A3800;
 
-  --shd:      2px 2px 0 rgba(0,0,0,0.45);
-  --shd-sm:   1px 1px 0 rgba(0,0,0,0.40);
-  --shd-pri:  2px 2px 0 rgba(106,190,171,0.35);
-  --shd-pri-sm: 1px 1px 0 rgba(106,190,171,0.30);
+    --shd:      2px 2px 0 rgba(0,0,0,0.45);
+    --shd-sm:   1px 1px 0 rgba(0,0,0,0.40);
+    --shd-pri:  2px 2px 0 rgba(106,190,171,0.35);
+    --shd-pri-sm: 1px 1px 0 rgba(106,190,171,0.30);
 
-  --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
+    --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
   }
 }
 
@@ -1419,6 +1423,53 @@ input:disabled { opacity: 0.55; }
 }
 .slot-clock { font-variant-numeric: tabular-nums; }
 .slot-clock.due { color: var(--err); }
+
+/* ─── Order hosting switch (m1) ───────────────────────────────── */
+.gw-host.on {
+  background: var(--ink); color: var(--bg); border-color: var(--ink);
+}
+
+/* ─── Host on this phone (LAN) ────────────────────────────────── */
+.host-box {
+  margin-top: 14px; padding-top: 12px;
+  border-top: 1px dashed var(--bdr2);
+}
+.host-box .host-title {
+  font-size: 0.68rem; font-weight: 700; color: var(--ink3);
+  text-transform: uppercase; letter-spacing: 0.12em;
+  font-family: 'Space Mono', monospace; margin-bottom: 6px;
+}
+.host-box .host-msg { margin: 0 0 10px; font-size: 0.82rem; line-height: 1.5; color: var(--ink3); font-style: normal; }
+.host-url-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 10px; padding: 8px 10px;
+  border: 1.5px solid var(--bdr2); border-radius: var(--r-sm);
+  background: var(--surf2);
+}
+.host-url-row code {
+  flex: 1 1 180px; min-width: 0; word-break: break-all;
+  font-family: 'Space Mono', monospace; font-size: 0.82rem; color: var(--ink);
+}
+.host-url-row .host-port {
+  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--ink3);
+}
+#host-toggle.on {
+  background: var(--ok); color: var(--ok-contrast); border-color: var(--ok);
+}
+/* `p.` outranks the later .m-hint rule, which would otherwise italicise and
+   recolour this block (the element carries both classes). */
+p.gq-host-link {
+  margin-top: 10px; padding: 10px 12px;
+  border: 1.5px solid var(--accent); border-radius: var(--r-sm);
+  background: var(--accent-faint, rgba(0,0,0,.04));
+  font-size: 0.82rem; line-height: 1.5; font-style: normal; color: var(--ink2);
+}
+.gq-host-link a {
+  display: block; margin-top: 4px; color: var(--accent);
+  font-family: 'Space Mono', monospace; font-size: 0.82rem;
+  word-break: break-all; text-decoration: underline;
+}
 
 .m-hint { margin-top: 14px; font-size: 0.82rem; font-style: italic; line-height: 1.5; color: var(--ink3); }
 .m-hint.warn { margin-top: 8px; color: var(--warn); font-style: normal; }
@@ -2008,6 +2059,20 @@ details[open] .faq-q { color: var(--accent); }
   display: flex; align-items: center; justify-content: center;
 }
 
+/* ── small components used across the app ───────────────────────── */
+.notif-banner {
+  margin-top: 12px; font-size: 0.85rem; padding: 8px 12px;
+  border-radius: var(--r); background: var(--surf);
+  border: 1.5px solid var(--bdr); text-align: center;
+}
+.badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; padding: 2px 8px; border-radius: 12px;
+  background: var(--ok); color: var(--ok-contrast);
+  font-family: 'Space Mono', monospace; font-size: 0.8rem; font-weight: 700;
+  line-height: 1.4;
+}
+
 /* ── MDR inline hint (step 2 chips) ────────────────────────────── */
 .mdr-hint {
   display: flex; align-items: center; gap: 7px;
@@ -2030,17 +2095,19 @@ details[open] .faq-q { color: var(--accent); }
 /* ── dark mode token fallbacks ──────────────────────────────────── */
 :root {
   --card-bg: #f9f9f9;
+  --card: var(--surf);
+  --ink1: var(--ink);
   --chip-bg: rgba(0,0,0,.07);
   --accent-faint: rgba(0,0,0,.05);
-  --warn-bg: rgba(255,160,0,.08);
-  --warn-bdr: rgba(255,160,0,.3);
-  --warn: #c88000;
   /* FIX: this used to also redeclare `--accent-rgb: 0,0,0;` here. Because
      this is a second `:root { }` rule later in the file, it has the same
      specificity as (and comes after) the real --accent-rgb definition up
      in "1. DESIGN TOKENS", so it silently won the cascade and stomped the
      real forest-green value back down to black on every page load. Removed
-     — --accent-rgb is defined once, in section 1, alongside --accent. */
+     — --accent-rgb is defined once, in section 1, alongside --accent.
+     The same mistake was here for --warn/--warn-bg/--warn-bdr (different
+     colours from section 1); removed for the same reason — they are
+     defined once in section 1 (light) and section 25 (dark). */
 }
 
 /* FIX: removed a duplicate, invalid `:root[data-theme="dark"], @media (...) {…}`
@@ -2051,12 +2118,16 @@ details[open] .faq-q { color: var(--accent); }
   --card-bg: rgba(255,255,255,.05);
   --chip-bg: rgba(255,255,255,.1);
   --accent-faint: rgba(255,255,255,.06);
+  --card: var(--surf);
+  --ink1: var(--ink);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --card-bg: rgba(255,255,255,.05);
     --chip-bg: rgba(255,255,255,.1);
     --accent-faint: rgba(255,255,255,.06);
+    --card: var(--surf);
+    --ink1: var(--ink);
   }
 }
 

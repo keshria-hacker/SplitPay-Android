@@ -42,6 +42,14 @@ import {
   setMerchantAccounts,
   setMerchantWebhook,
 } from './orders.js';
+import {
+  cancelGroupBill,
+  createGroupBill,
+  getGroupBillById,
+  listAllGroupBills,
+  reconcileGroupBill,
+} from './groups.js';
+import { exportPartsCsv, reportParts, reportSummary, resolveRange } from './reports.js';
 import { MAX_CSV_BYTES, parseStatement } from './statement-parser.js';
 
 const COOKIE = 'sp_admin';
@@ -183,9 +191,11 @@ function layout({ title, session, active = '', body, notice = '', error = '' }) 
     <nav class="nav">
       <a href="/admin"${active === 'home' ? ' class="on"' : ''}>Overview</a>
       <a href="/admin/orders"${active === 'orders' ? ' class="on"' : ''}>Orders</a>
+      <a href="/admin/groups"${active === 'groups' ? ' class="on"' : ''}>Groups</a>
       <a href="/admin/merchants"${active === 'merchants' ? ' class="on"' : ''}>Merchants</a>
       <a href="/admin/accounts"${active === 'accounts' ? ' class="on"' : ''}>Accounts</a>
       <a href="/admin/statements"${active === 'statements' ? ' class="on"' : ''}>Statements</a>
+      <a href="/admin/reports"${active === 'reports' ? ' class="on"' : ''}>Reports</a>
       <a href="/admin/webhooks"${active === 'webhooks' ? ' class="on"' : ''}>Webhooks</a>
       <a href="/admin/export.csv">Export CSV</a>
       <form method="post" action="/admin/logout" class="inline">
@@ -267,8 +277,10 @@ function orderRows(orders) {
  * @param {object} o
  * @param {import('node:sqlite').DatabaseSync} o.db
  * @param {string} o.adminToken
+ * @param {(req: object, err: Error) => void} [o.onError] reporting hook
+ * @param {boolean} [o.wrapErrors] wrap `handle` in the shared error responder
  */
-export function createAdminConsole({ db, adminToken = '' }) {
+export function createAdminConsole({ db, adminToken = '', onError = console.error, wrapErrors = false }) {
   if (!db) throw new Error('createAdminConsole requires a database');
 
   /** id → { csrf, expires } */
@@ -300,6 +312,11 @@ export function createAdminConsole({ db, adminToken = '' }) {
 
   function allowLogin(ip) {
     const now = Date.now();
+    if (loginHits.size > 2048) {
+      for (const [key, bucket] of loginHits) {
+        if (now - bucket.start >= LOGIN_WINDOW_MS) loginHits.delete(key);
+      }
+    }
     const bucket = loginHits.get(ip);
     if (!bucket || now - bucket.start >= LOGIN_WINDOW_MS) {
       loginHits.set(ip, { start: now, count: 1 });
@@ -366,7 +383,11 @@ export function createAdminConsole({ db, adminToken = '' }) {
 <p class="muted">${open.length} open ${open.length === 1 ? 'order' : 'orders'} of ${orders.length} loaded.</p>
 <h2>Recent orders</h2>
 ${table(['Created', 'Order', 'Merchant', 'Amount', 'Reported', 'Reconciled', 'Status'], orderRows(orders.slice(0, 12)), 'No orders yet — create one from Merchants, then Orders.')}
-<p><a class="button" href="/admin/orders/new">New order</a></p>`,
+<p class="actions">
+  <a class="button" href="/admin/orders/new">New order</a>
+  <a class="button ghost" href="/admin/groups">New group bill</a>
+  <a class="button ghost" href="/admin/reports">Daily close</a>
+</p>`,
     });
   }
 
@@ -429,18 +450,25 @@ ${table(['Created', 'Order', 'Merchant', 'Amount', 'Reported', 'Reconciled', 'St
     });
     events.sort((a, b) => String(a.at).localeCompare(String(b.at)));
 
-    const canCancel = order.status !== 'CANCELLED' && order.status !== 'RECONCILED';
+    const inGroup = !!(order.group && order.group.id);
+    const canCancel = order.status !== 'CANCELLED' && order.status !== 'RECONCILED' && !inGroup;
+    const groupNotice = inGroup
+      ? `<p class="notice">Share for <strong>${escapeHtml(order.group.participantName)}</strong>
+          · person ${escapeHtml(String(order.group.participantPosition))} of ${escapeHtml(String(order.group.participantCount))}
+          · <a href="/admin/groups/${encodeURIComponent(order.group.id)}">Open group bill</a></p>`
+      : '';
 
     return {
       status: 200,
       html: layout({
         title: `Order ${order.id.slice(4).toUpperCase()}`,
         session,
-        active: 'orders',
+        active: inGroup ? 'groups' : 'orders',
         notice,
         body: `
-<p class="crumbs"><a href="/admin/orders">Orders</a> / ${escapeHtml(order.id.slice(4).toUpperCase())}</p>
+<p class="crumbs"><a href="/admin/orders">Orders</a> / ${inGroup ? `<a href="/admin/groups/${encodeURIComponent(order.group.id)}">Group ${escapeHtml(order.group.id.slice(4).toUpperCase())}</a> / ` : ''}${escapeHtml(order.id.slice(4).toUpperCase())}</p>
 <h1>${escapeHtml(money(order.amountPaise))} ${badge(order.status)}</h1>
+${groupNotice}
 <p class="muted">
   ${escapeHtml((order.merchant && order.merchant.name) || '')} ·
   ${order.partsCount} ${order.partsCount === 1 ? 'part' : 'parts'} ·
@@ -492,6 +520,264 @@ ${table(['#', 'Amount', 'Account', 'Status', 'Evidence', 'UTR', 'Txn ref', 'Repo
 </form>
 <p class="muted">Parts are whole rupees at or below ₹1,999 and sum exactly to the total.</p>`,
     });
+  }
+
+  // ── group bills ─────────────────────────────────────────────────
+
+  const GROUP_STATUSES = ['', 'CREATED', 'PARTIALLY_OBSERVED', 'OBSERVED', 'RECONCILED', 'CANCELLED'];
+
+  function groupRows(groups) {
+    return groups.map(g => `<tr>
+      <td class="nowrap">${escapeHtml(formatTime(g.createdAt))}</td>
+      <td><a href="/admin/groups/${encodeURIComponent(g.id)}">${escapeHtml(g.id.slice(4).toUpperCase())}</a></td>
+      <td>${escapeHtml((g.merchant && g.merchant.name) || '—')}</td>
+      <td class="num">${escapeHtml(money(g.amountPaise))}</td>
+      <td class="num">${g.participantsReported}/${g.participantsCount}</td>
+      <td class="num">${g.participantsReconciled}/${g.participantsCount}</td>
+      <td>${badge(g.status)}</td>
+    </tr>`);
+  }
+
+  function groupsPage(session, url, notice = '', error = '') {
+    const merchants = listMerchants(db);
+    const creatable = merchants.filter(m => m.accounts.length > 0);
+    const merchantId = String(url.searchParams.get('merchant') || '');
+    const status = String(url.searchParams.get('status') || '');
+    const groups = listAllGroupBills(db, {
+      limit: 300,
+      merchantId: merchantId || null,
+      status: status || null,
+    });
+
+    const merchantOptions = ['<option value="">All merchants</option>'].concat(merchants.map(m =>
+      `<option value="${escapeHtml(m.id)}"${m.id === merchantId ? ' selected' : ''}>${escapeHtml(m.name)}</option>`));
+    const statusOptions = GROUP_STATUSES.map(s =>
+      `<option value="${escapeHtml(s)}"${s === status ? ' selected' : ''}>${escapeHtml(s ? label(s) : 'Any status')}</option>`);
+
+    const createForm = creatable.length ? `<section class="card">
+<h2>New group bill</h2>
+<form method="post" action="/admin/groups">
+  ${csrfField(session)}
+  <label>Merchant <select name="merchantId" required>${creatable.map(m =>
+    `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.accounts.length} accounts)</option>`).join('')}</select></label>
+  <label>Total amount (₹) <input name="amountRupees" inputmode="decimal" required placeholder="e.g. 4500"></label>
+  <label>Note <input name="note" maxlength="100" placeholder="e.g. Dinner at Sharma"></label>
+  <label>Participants — one per line
+    <textarea name="participants" rows="5" required spellcheck="false" placeholder="Asha&#10;Ravi, 1200&#10;Meera, 800"></textarea>
+  </label>
+  <button type="submit">Create group bill</button>
+</form>
+<p class="muted">One name per line splits equally. For custom shares, add a comma and a whole-rupee amount
+ after <em>every</em> name; the shares must add up to the total. Each participant receives a private
+ payment page and can pay from any browser — no app needed.</p>
+</section>` : (merchants.length
+      ? '<p class="muted">Add receiving accounts to a merchant before creating a group bill.</p>'
+      : '<p class="muted">Enroll a merchant and add receiving accounts first. <a href="/admin/merchants">Merchants</a></p>');
+
+    return layout({
+      title: 'Group bills', session, active: 'groups', notice, error,
+      body: `<h1>Group bills</h1>
+<p class="muted">Split one bill between named people. Every share is a normal order with its own link and parts ≤ ₹1,999.</p>
+${createForm}
+<h2>Recent group bills</h2>
+<form method="get" action="/admin/groups" class="filters">
+  <label>Merchant <select name="merchant">${merchantOptions.join('')}</select></label>
+  <label>Status <select name="status">${statusOptions.join('')}</select></label>
+  <button type="submit">Filter</button>
+</form>
+${table(['Created', 'Group', 'Merchant', 'Amount', 'Reported', 'Reconciled', 'Status'], groupRows(groups), 'No group bills yet — create one above.')}`,
+    });
+  }
+
+  function groupDetail(session, groupId, notice) {
+    const group = getGroupBillById(db, groupId);
+    if (!group) {
+      return { status: 404, html: layout({
+        title: 'Not found', session, active: 'groups',
+        body: '<h1>Group bill not found</h1><p><a href="/admin/groups">Back to group bills</a></p>',
+      }) };
+    }
+
+    const canCancel = group.status !== 'CANCELLED' && group.status !== 'RECONCILED'
+      && group.participants.every(p => p.partsReconciled === 0);
+    const shortId = id => escapeHtml(String(id).replace(/^ord_/, '').slice(0, 8).toUpperCase());
+
+    const participantRows = group.participants.map(p => `<tr>
+      <td class="num">${p.position}</td>
+      <td>${escapeHtml(p.name)}</td>
+      <td class="num">${escapeHtml(money(p.sharePaise))}</td>
+      <td><a href="/admin/orders/${encodeURIComponent(p.orderId)}">${shortId(p.orderId)}</a></td>
+      <td class="nowrap">${p.status === 'CANCELLED' ? '<span class="muted">closed</span>' : `<a href="${escapeHtml(p.publicPath)}" target="_blank" rel="noopener">Payer page</a>`}</td>
+      <td class="mono small">${escapeHtml(p.publicPath)}</td>
+      <td class="num">${p.partsObserved}/${p.partsCount}</td>
+      <td class="num">${p.partsReconciled}/${p.partsCount}</td>
+      <td>${badge(p.status)}</td>
+    </tr>`);
+
+    const partRows = group.parts.map(p => `<tr>
+      <td>${escapeHtml(p.participantName || '—')}</td>
+      <td><a href="/admin/orders/${encodeURIComponent(p.orderId)}">${shortId(p.orderId)}</a></td>
+      <td class="num">${p.partNo}</td>
+      <td class="num">${escapeHtml(money(p.amountPaise))}</td>
+      <td class="mono">${escapeHtml(p.accountVpa)}</td>
+      <td>${badge(p.status)}</td>
+      <td class="num">L${Number(p.evidenceLevel || 0)}</td>
+      <td class="mono">${escapeHtml(p.utr || '—')}</td>
+    </tr>`);
+
+    return {
+      status: 200,
+      html: layout({
+        title: `Group ${group.id.slice(4).toUpperCase()}`,
+        session,
+        active: 'groups',
+        notice,
+        body: `
+<p class="crumbs"><a href="/admin/groups">Group bills</a> / ${escapeHtml(group.id.slice(4).toUpperCase())}</p>
+<h1>${escapeHtml(money(group.amountPaise))} ${badge(group.status)}</h1>
+<p class="muted">
+  ${escapeHtml((group.merchant && group.merchant.name) || '')} ·
+  ${group.participantsCount} ${group.participantsCount === 1 ? 'person' : 'people'} ·
+  ${group.partsCount} ${group.partsCount === 1 ? 'part' : 'parts'} ·
+  created ${escapeHtml(formatTime(group.createdAt))}
+  ${group.note ? '· ' + escapeHtml(group.note) : ''}
+  ${group.merchantGroupId ? '· ref ' + escapeHtml(group.merchantGroupId) : ''}
+</p>
+<div class="stats">
+  <div class="stat"><span>Claimed</span><strong>${escapeHtml(money(group.claimedPaise))}</strong></div>
+  <div class="stat"><span>Reported</span><strong>${escapeHtml(money(group.observedPaise))}</strong></div>
+  <div class="stat"><span>Reconciled</span><strong>${escapeHtml(money(group.reconciledPaise))}</strong></div>
+  <div class="stat"><span>People paid</span><strong>${group.participantsReported}/${group.participantsCount}</strong></div>
+</div>
+<p class="actions">
+  ${group.status === 'CANCELLED' ? '' : `<a class="button" href="/admin/statements?group=${encodeURIComponent(group.id)}">Import group statement</a>`}
+  <a class="button ghost" href="/admin/groups/${encodeURIComponent(group.id)}">Refresh</a>
+  ${canCancel ? `<form method="post" action="/admin/groups/${encodeURIComponent(group.id)}/cancel" class="inline"
+      data-confirm="Cancel this group bill and every participant share?">
+    ${csrfField(session)}
+    <button class="danger" type="submit">Cancel group bill</button>
+  </form>` : ''}
+</p>
+<h2>Participants</h2>
+<p class="muted">Each payer page is private to that person's share. Share only its own link.</p>
+${table(['#', 'Name', 'Share', 'Order', 'Link', 'Path', 'Reported', 'Reconciled', 'Status'], participantRows)}
+<h2>Parts</h2>
+${table(['Participant', 'Order', '#', 'Amount', 'Account', 'Status', 'Evidence', 'UTR'], partRows)}
+<p class="muted">A payer page reports the share; only a statement match reconciles it. Group reconciliation matches one
+ statement across every participant and leaves equal amounts ambiguous unless a UTR resolves them.</p>`,
+      }),
+    };
+  }
+
+  // ── daily close / reports ───────────────────────────────────────
+
+  function reportsPage(session, url, error = '') {
+    const merchants = listMerchants(db);
+    const merchantId = String(url.searchParams.get('merchant') || '');
+    const today = istDay(new Date().toISOString());
+    const fromRaw = String(url.searchParams.get('from') || today);
+    const toRaw = String(url.searchParams.get('to') || today);
+    let summary = null;
+    let parts = [];
+    let range = null;
+    let message = error;
+    try {
+      range = resolveRange({ from: fromRaw, to: toRaw });
+      summary = reportSummary(db, { from: range.from, to: range.to, merchantId: merchantId || null });
+      parts = reportParts(db, { from: range.from, to: range.to, merchantId: merchantId || null });
+    } catch (err) {
+      message = message || err.message;
+    }
+
+    const merchantOptions = ['<option value="">All merchants</option>'].concat(merchants.map(m =>
+      `<option value="${escapeHtml(m.id)}"${m.id === merchantId ? ' selected' : ''}>${escapeHtml(m.name)}</option>`));
+    const csvHref = `/admin/reports.csv?from=${encodeURIComponent(range ? range.from : fromRaw)}&to=${encodeURIComponent(range ? range.to : toRaw)}`
+      + (merchantId ? `&merchant=${encodeURIComponent(merchantId)}` : '');
+
+    const form = `<form method="get" action="/admin/reports" class="filters">
+  <label>From (IST) <input type="date" name="from" value="${escapeHtml(fromRaw)}" required></label>
+  <label>To (IST) <input type="date" name="to" value="${escapeHtml(toRaw)}" required></label>
+  <label>Merchant <select name="merchant">${merchantOptions.join('')}</select></label>
+  <button type="submit">Show report</button>
+  <a class="button ghost" href="${escapeHtml(csvHref)}">Download part-level CSV</a>
+</form>`;
+
+    if (!summary) {
+      return layout({
+        title: 'Reports', session, active: 'reports', error: message,
+        body: `<h1>Daily close</h1>${form}
+<p class="muted">Choose a start and end date (Asia/Kolkata). Reports cover orders created in that range.</p>`,
+      });
+    }
+
+    const byMerchantRows = summary.byMerchant.map(m => `<tr>
+      <td><a href="/admin/reports?from=${encodeURIComponent(summary.from)}&to=${encodeURIComponent(summary.to)}&merchant=${encodeURIComponent(m.merchantId)}">${escapeHtml(m.merchantName)}</a></td>
+      <td class="num">${m.orders}</td>
+      <td class="num">${escapeHtml(money(m.totalPaise))}</td>
+      <td class="num">${escapeHtml(money(m.claimedPaise))}</td>
+      <td class="num">${escapeHtml(money(m.observedPaise))}</td>
+      <td class="num">${escapeHtml(money(m.reconciledPaise))}</td>
+      <td class="num">${escapeHtml(money(m.mdrSavedPaise))}</td>
+      <td class="num">${m.unmatchedParts}</td>
+    </tr>`);
+
+    const open = parts.filter(p => p.order_status !== 'CANCELLED' && p.part_status !== 'RECONCILED');
+    const openRows = open.slice(0, 200).map(p => `<tr>
+      <td class="nowrap">${escapeHtml(istDay(p.order_created_at))}</td>
+      <td><a href="/admin/orders/${encodeURIComponent(p.order_id)}">${escapeHtml(String(p.order_id).slice(4).toUpperCase())}</a></td>
+      <td>${escapeHtml(p.merchant_name || '—')}</td>
+      <td>${p.participant_name ? escapeHtml(p.participant_name) : '—'}</td>
+      <td class="num">${p.part_no}</td>
+      <td class="num">${escapeHtml(money(p.amount_paise))}</td>
+      <td>${badge(p.part_status)}</td>
+      <td class="num">L${Number(p.evidence_level || 0)}</td>
+      <td class="mono">${escapeHtml(p.utr || '—')}</td>
+    </tr>`);
+
+    return layout({
+      title: 'Reports', session, active: 'reports', error: message,
+      body: `<h1>Daily close <span class="muted">${escapeHtml(summary.from)} → ${escapeHtml(summary.to)} · IST</span></h1>
+${form}
+<div class="stats">
+  <div class="stat"><span>Requested (active)</span><strong>${escapeHtml(money(summary.totalPaise))}</strong></div>
+  <div class="stat"><span>Claimed</span><strong>${escapeHtml(money(summary.claimedPaise))}</strong></div>
+  <div class="stat"><span>Reported</span><strong>${escapeHtml(money(summary.observedPaise))}</strong></div>
+  <div class="stat"><span>Reconciled</span><strong>${escapeHtml(money(summary.reconciledPaise))}</strong></div>
+  <div class="stat"><span>Est. MDR avoided</span><strong>${escapeHtml(money(summary.mdrSavedPaise))}</strong></div>
+</div>
+<p class="muted">${summary.orders} orders created (${summary.activeOrders} active, ${summary.cancelledOrders} cancelled ·
+  ${escapeHtml(money(summary.cancelledPaise))} cancelled) · ${summary.parts} parts ·
+  ${summary.partsObserved} reported · ${summary.partsReconciled} reconciled · ${summary.unmatchedParts} not reported yet.</p>
+<h2>By merchant</h2>
+${table(['Merchant', 'Orders', 'Requested', 'Claimed', 'Reported', 'Reconciled', 'MDR avoided', 'Unreported parts'], byMerchantRows, 'No active orders in this range.')}
+<h2>Needs attention <span class="muted">(${open.length} unreconciled ${open.length === 1 ? 'part' : 'parts'})</span></h2>
+${table(['Date', 'Order', 'Merchant', 'Participant', '#', 'Amount', 'Status', 'Evidence', 'UTR'], openRows, 'Nothing open — every part in this range is reconciled.')}
+${open.length > 200 ? `<p class="muted">Showing the first 200 of ${open.length}; download the CSV for every row.</p>` : ''}
+<p class="muted">MDR avoided is an estimate (0.4% above ₹2,000, capped at ₹300), matching the app's calculator.
+ Cancelled orders are counted separately and excluded from money totals. Only statement-matched parts are reconciled.</p>`,
+    });
+  }
+
+  function exportReportCsv(res, url) {
+    const merchantId = String(url.searchParams.get('merchant') || '');
+    const range = resolveRange({
+      from: url.searchParams.get('from'),
+      to: url.searchParams.get('to'),
+    });
+    const rows = reportParts(db, {
+      from: range.from,
+      to: range.to,
+      merchantId: merchantId || null,
+    });
+    const body = Buffer.from(exportPartsCsv(rows), 'utf8');
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="splitpay-close-${range.from}-to-${range.to}.csv"`,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(body);
   }
 
   function merchantsPage(session, issued) {
@@ -600,10 +886,49 @@ ${table(['Queued', 'Event', 'Order', 'Status', 'Attempts', 'Last error', ''], ro
     });
   }
 
+  const STATEMENT_FIELDS = `
+  <label>Statement (CSV or TSV, or one &quot;amount UTR&quot; per line)</label>
+  <input type="file" id="statement-file" accept=".csv,.tsv,text/csv,text/tab-separated-values" data-target="statement-text">
+  <textarea id="statement-text" name="statement" rows="10" spellcheck="false"
+    placeholder="Date,Narration,Deposit Amt&#10;01/10/2026,UPI/123456789012/SHARMA,1666"></textarea>
+  <div class="row">
+    <button type="submit" name="action" value="preview">Preview matches</button>
+    <span class="muted">Nothing is written until you commit.</span>
+  </div>`;
+
   function statementsPage(session, url, notice, error) {
     const requested = String(url.searchParams.get('order') || '');
+    const requestedGroup = String(url.searchParams.get('group') || '');
     const orders = listAllOrders(db, { limit: 200 }).filter(o => o.status !== 'CANCELLED');
-    if (!orders.length) {
+    const groups = listAllGroupBills(db, { limit: 200 }).filter(g => g.status !== 'CANCELLED');
+
+    if (requestedGroup) {
+      const group = groups.find(g => g.id === requestedGroup) || null;
+      if (!group) {
+        return layout({
+          title: 'Import statement', session, active: 'statements', notice, error,
+          body: '<h1>Import a bank statement</h1><p class="alert">That group bill does not exist or was cancelled.</p>' +
+            '<p><a href="/admin/statements">Back to statements</a></p>',
+        });
+      }
+      return layout({
+        title: 'Import statement', session, active: 'statements', notice, error,
+        body: `
+<p class="crumbs"><a href="/admin/statements">Statements</a> / <a href="/admin/groups/${encodeURIComponent(group.id)}">Group ${escapeHtml(group.id.slice(4).toUpperCase())}</a> / import</p>
+<h1>Import a bank statement <span class="muted">group bill</span></h1>
+<p class="muted">${escapeHtml((group.merchant && group.merchant.name) || '')} ·
+  ${escapeHtml(money(group.amountPaise))} · ${group.participantsCount} people · ${group.partsCount} parts</p>
+<form method="post" action="/admin/statements">
+  ${csrfField(session)}
+  <input type="hidden" name="groupId" value="${escapeHtml(group.id)}">
+${STATEMENT_FIELDS}
+</form>
+<p class="muted">One statement is matched across every participant's parts. Equal amounts stay ambiguous
+unless a claimed UTR breaks the tie; nothing is guessed.</p>`,
+      });
+    }
+
+    if (!orders.length && !groups.length) {
       return layout({
         title: 'Statements', session, active: 'statements', notice, error,
         body: '<h1>Import a statement</h1><p class="muted">Create an order first.</p>',
@@ -612,6 +937,9 @@ ${table(['Queued', 'Event', 'Order', 'Status', 'Attempts', 'Last error', ''], ro
     const options = orders.map(o =>
       `<option value="${escapeHtml(o.id)}"${o.id === requested ? ' selected' : ''}>` +
       `${escapeHtml(`${money(o.amountPaise)} · ${o.id.slice(4).toUpperCase()} · ${(o.merchant && o.merchant.name) || ''}`)}</option>`);
+    const groupLinks = groups.length ? `<h2>Group bills</h2>
+<p class="muted">Import one statement for a whole group:</p>
+<ul>${groups.slice(0, 30).map(g => `<li><a href="/admin/statements?group=${encodeURIComponent(g.id)}">Group ${escapeHtml(g.id.slice(4).toUpperCase())} · ${escapeHtml(money(g.amountPaise))} · ${escapeHtml((g.merchant && g.merchant.name) || '')}</a></li>`).join('')}</ul>` : '';
 
     return layout({
       title: 'Import statement', session, active: 'statements', notice, error,
@@ -620,32 +948,37 @@ ${table(['Queued', 'Event', 'Order', 'Status', 'Attempts', 'Last error', ''], ro
 <form method="post" action="/admin/statements">
   ${csrfField(session)}
   <label>Order <select name="orderId" required>${options.join('')}</select></label>
-  <label>Statement (CSV or TSV, or one &quot;amount UTR&quot; per line)</label>
-  <input type="file" id="statement-file" accept=".csv,.tsv,text/csv,text/tab-separated-values" data-target="statement-text">
-  <textarea id="statement-text" name="statement" rows="10" spellcheck="false"
-    placeholder="Date,Narration,Deposit Amt&#10;01/10/2026,UPI/123456789012/SHARMA,1666"></textarea>
-  <div class="row">
-    <button type="submit" name="action" value="preview">Preview matches</button>
-    <span class="muted">Nothing is written until you commit.</span>
-  </div>
+${STATEMENT_FIELDS}
 </form>
 <p class="muted">Header aliases are detected automatically (amount/credit/deposit, utr/ref/rrn,
-date, narration). Debits are skipped; an unreadable row is reported, never dropped.</p>`,
+date, narration). Debits are skipped; an unreadable row is reported, never dropped.</p>
+${groupLinks}`,
     });
   }
 
-  function previewPage(session, { orderId, statement, result }) {
+  function previewPage(session, { target, statement, result }) {
     const rows = [];
+    const isGroup = target.type === 'group';
     result.matched.forEach(m => rows.push(`<tr class="ok">
       <td class="num">${escapeHtml(money(m.amountPaise))}</td>
-      <td>Will reconcile part ${m.partNo}</td>
+      <td>${isGroup
+        ? `Will reconcile ${escapeHtml(m.participantName || 'participant')} · part ${escapeHtml(String(m.partNo))} (${escapeHtml(String(m.orderId || '').slice(4, 12).toUpperCase())})`
+        : `Will reconcile part ${escapeHtml(String(m.partNo))}`}</td>
       <td class="mono">${escapeHtml(m.utr || '—')}</td>
     </tr>`));
-    result.ambiguous.forEach(a => rows.push(`<tr class="warn">
+    result.ambiguous.forEach(a => {
+      const candidates = a.candidates.map(c => (typeof c === 'object'
+        ? `${c.participantName || 'participant'} · part ${c.partNo} (${String(c.orderId || '').slice(4, 12).toUpperCase()})`
+        : String(c)));
+      const decision = isGroup
+        ? `Ambiguous — ${candidates.join(', ')} all match`
+        : `Ambiguous — parts ${candidates.join(', ')} all match`;
+      rows.push(`<tr class="warn">
       <td class="num">${escapeHtml(money(a.amountPaise))}</td>
-      <td>Ambiguous — parts ${escapeHtml(a.candidates.join(', '))} all match</td>
+      <td>${escapeHtml(decision)}</td>
       <td class="mono">${escapeHtml(a.utr || '—')}</td>
-    </tr>`));
+    </tr>`);
+    });
     result.unmatched.forEach(u => rows.push(`<tr class="grey">
       <td class="num">${escapeHtml(money(u.amountPaise))}</td>
       <td>No open part matches</td>
@@ -657,6 +990,10 @@ date, narration). Debits are skipped; an unreadable row is reported, never dropp
       <td></td>
     </tr>`));
 
+    const hiddenField = isGroup
+      ? `<input type="hidden" name="groupId" value="${escapeHtml(target.id)}">`
+      : `<input type="hidden" name="orderId" value="${escapeHtml(target.id)}">`;
+
     return layout({
       title: 'Preview', session, active: 'statements',
       body: `
@@ -667,13 +1004,13 @@ date, narration). Debits are skipped; an unreadable row is reported, never dropp
 ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.')}
 <form method="post" action="/admin/statements" class="inline">
   ${csrfField(session)}
-  <input type="hidden" name="orderId" value="${escapeHtml(orderId)}">
+  ${hiddenField}
   <input type="hidden" name="action" value="commit">
   <textarea name="statement" class="hidden" aria-hidden="true">${escapeHtml(statement)}</textarea>
   <button type="submit"${result.matched.length ? '' : ' disabled'}>
     Commit ${result.matched.length} ${result.matched.length === 1 ? 'match' : 'matches'}
   </button>
-  <a class="button ghost" href="/admin/orders/${encodeURIComponent(orderId)}">Cancel</a>
+  <a class="button ghost" href="${escapeHtml(target.back)}">Cancel</a>
 </form>`,
     });
   }
@@ -755,6 +1092,53 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
       }
     }
 
+    if (path === '/admin/groups') {
+      const merchantId = String(form.merchantId || '');
+      const amountRupees = String(form.amountRupees || '').trim();
+      const note = String(form.note || '');
+      try {
+        const lines = String(form.participants || '')
+          .split(/\r?\n/)
+          .map(line => line.trim())
+          .filter(Boolean);
+        if (!lines.length) {
+          throw new ValidationError('Add at least two participants, one per line.', 'INVALID_PARTICIPANTS');
+        }
+        const participants = lines.map(line => {
+          const parts = line.split(',').map(s => s.trim());
+          if (parts.length > 2) {
+            throw new ValidationError(`Participant line "${line}" has too many commas; use "Name, share".`, 'INVALID_PARTICIPANTS');
+          }
+          const name = parts[0];
+          const share = parts[1];
+          if (share == null || share === '') return { name };
+          if (!/^\d{1,5}$/.test(share)) {
+            throw new ValidationError(`Share for "${name}" must be whole rupees, e.g. "${name}, 600".`, 'INVALID_SHARE');
+          }
+          return { name, shareRupees: share };
+        });
+        const result = createGroupBill(db, merchantId, { amountRupees, note, participants });
+        return redirect(res, `/admin/groups/${encodeURIComponent(result.group.id)}?created=1`);
+      } catch (err) {
+        return sendHtml(res, err.statusCode || 400, groupsPage(session, url, '', err.message));
+      }
+    }
+
+    const groupCancelMatch = /^\/admin\/groups\/([A-Za-z0-9_]+)\/cancel$/.exec(path);
+    if (groupCancelMatch) {
+      const group = getGroupBillById(db, groupCancelMatch[1]);
+      if (!group) return redirect(res, '/admin/groups');
+      try {
+        cancelGroupBill(db, group.merchant.id, group.id);
+      } catch (err) {
+        return sendHtml(res, err.statusCode || 400, layout({
+          title: 'Group bill', session, active: 'groups', error: err.message,
+          body: `<p><a href="/admin/groups/${encodeURIComponent(group.id)}">Back to the group bill</a></p>`,
+        }));
+      }
+      return redirect(res, `/admin/groups/${encodeURIComponent(group.id)}`);
+    }
+
     const cancelMatch = /^\/admin\/orders\/([A-Za-z0-9_]+)\/cancel$/.exec(path);
     if (cancelMatch) {
       const order = getOrderById(db, cancelMatch[1]);
@@ -811,20 +1195,29 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
 
     if (path === '/admin/statements') {
       const orderId = String(form.orderId || '');
-      const order = getOrderById(db, orderId);
-      if (!order) {
+      const groupId = String(form.groupId || '');
+      const isGroup = !!groupId;
+      const target = isGroup
+        ? getGroupBillById(db, groupId)
+        : getOrderById(db, orderId);
+      if (!target) {
         return sendHtml(res, 404, layout({
           title: 'Statement', session, active: 'statements',
-          error: 'That order does not exist.', body: '<h1>Import a bank statement</h1>',
+          error: isGroup ? 'That group bill does not exist.' : 'That order does not exist.',
+          body: '<h1>Import a bank statement</h1>',
         }));
       }
+      const back = isGroup
+        ? `/admin/statements?group=${encodeURIComponent(groupId)}`
+        : `/admin/statements?order=${encodeURIComponent(orderId)}`;
+      const backUrl = new URL('http://local' + back);
 
       const statement = String(form.statement || '');
       if (!statement.trim()) {
-        return sendHtml(res, 400, statementsPage(session, url, '', 'Paste a statement or choose a file first.'));
+        return sendHtml(res, 400, statementsPage(session, backUrl, '', 'Paste a statement or choose a file first.'));
       }
       if (Buffer.byteLength(statement, 'utf8') > MAX_CSV_BYTES) {
-        return sendHtml(res, 400, statementsPage(session, url, '', 'That statement is larger than 256 KB.'));
+        return sendHtml(res, 400, statementsPage(session, backUrl, '', 'That statement is larger than 256 KB.'));
       }
 
       let entries;
@@ -834,21 +1227,30 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
         entries = parsed.entries;
         warnings = parsed.warnings;
       } catch (err) {
-        return sendHtml(res, 400, statementsPage(session, url, '', err.message));
+        return sendHtml(res, 400, statementsPage(session, backUrl, '', err.message));
       }
 
       const commit = String(form.action || 'preview') === 'commit';
       try {
-        const result = reconcileOrder(db, order.merchant.id, order.id, entries, { dryRun: !commit });
+        const result = isGroup
+          ? reconcileGroupBill(db, target.merchant.id, target.id, entries, { dryRun: !commit })
+          : reconcileOrder(db, target.merchant.id, target.id, entries, { dryRun: !commit });
+        const backPath = isGroup
+          ? `/admin/groups/${encodeURIComponent(groupId)}`
+          : `/admin/orders/${encodeURIComponent(orderId)}`;
         if (!commit) {
-          return sendHtml(res, 200, previewPage(session, { orderId, statement, result: { ...result, warnings } }));
+          return sendHtml(res, 200, previewPage(session, {
+            target: { type: isGroup ? 'group' : 'order', id: target.id, back: backPath },
+            statement,
+            result: { ...result, warnings },
+          }));
         }
         const matched = result.reconciled.length;
-        return redirect(res, `/admin/orders/${encodeURIComponent(orderId)}?matched=${matched}`);
+        return redirect(res, `${backPath}?matched=${matched}`);
       } catch (err) {
         return sendHtml(res, err.statusCode || 400, layout({
           title: 'Statement', session, active: 'statements', error: err.message,
-          body: `<p><a href="/admin/statements?order=${encodeURIComponent(orderId)}">Back to the statement form</a></p>`,
+          body: `<p><a href="${escapeHtml(back)}">Back to the statement form</a></p>`,
         }));
       }
     }
@@ -921,7 +1323,7 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
 
   // ── dispatch ────────────────────────────────────────────────────
 
-  async function handle(req, res, url, path, method) {
+  async function dispatch(req, res, url, path, method) {
     if (STATIC_FILES[path]) {
       const [file, type] = STATIC_FILES[path];
       try {
@@ -985,10 +1387,24 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
         return sendHtml(res, page.status, page.html);
       }
 
+      if (path === '/admin/groups') return sendHtml(res, 200, groupsPage(session, url));
+      const groupMatch = /^\/admin\/groups\/([A-Za-z0-9_]+)$/.exec(path);
+      if (groupMatch) {
+        const notice = url.searchParams.get('created') != null
+          ? 'Group bill created. Open each payer page or copy its link to send to that person.'
+          : url.searchParams.get('matched') != null
+            ? `Reconciled ${url.searchParams.get('matched')} part(s).`
+            : '';
+        const page = groupDetail(session, groupMatch[1], notice);
+        return sendHtml(res, page.status, page.html);
+      }
+
       if (path === '/admin/merchants') return sendHtml(res, 200, merchantsPage(session, null));
       if (path === '/admin/accounts') return sendHtml(res, 200, accountsPage(session, url, ''));
       if (path === '/admin/webhooks') return sendHtml(res, 200, webhooksPage(session, ''));
       if (path === '/admin/statements') return sendHtml(res, 200, statementsPage(session, url, ''));
+      if (path === '/admin/reports') return sendHtml(res, 200, reportsPage(session, url));
+      if (path === '/admin/reports.csv') return exportReportCsv(res, url);
       if (path === '/admin/export.csv') return exportOrders(res, url);
 
       return sendHtml(res, 404, layout({
@@ -997,7 +1413,7 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
       }));
     } catch (err) {
       const status = err.statusCode || 500;
-      if (status >= 500) console.error('[admin]', err);
+      if (status >= 500) onError(req, err);
       return sendHtml(res, status, layout({
         title: 'Error',
         session: currentSession(req),
@@ -1006,6 +1422,21 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
       }));
     }
   }
+
+  // With wrapErrors the gateway owns the responder, so a 404 or bad form on
+  // the console must not leave the caller's socket hanging.
+  const handle = wrapErrors
+    ? (req, res, url, path, method) => dispatch(req, res, url, path, method).catch(err => {
+      const status = Number(err && err.statusCode) || 500;
+      if (status >= 500) onError(req, err);
+      if (res.headersSent) {
+        try { res.end(); } catch { /* already closed */ }
+        return;
+      }
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(status >= 500 ? 'Something went wrong on the server.' : String(err.message || 'Bad request'));
+    })
+    : dispatch;
 
   return { handle };
 }

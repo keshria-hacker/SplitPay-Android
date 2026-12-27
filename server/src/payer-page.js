@@ -22,12 +22,14 @@ import { fileURLToPath } from 'node:url';
 
 import { escapeHtml } from './admin.js';
 import { MAX_PART_PAISE, paiseToString } from './money.js';
-import { buildPartUri, claimPart, getPublicOrder } from './orders.js';
+import { buildPartUri, claimPart, getPublicOrder, NotFoundError } from './orders.js';
+import { cancelSession, getSession, listSessions, markPaid } from './sessions.js';
 import { qrSvg } from './qr.js';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const PAGE_PATH = /^\/o\/([a-f0-9]{32})$/;
 const CLAIM_PATH = /^\/o\/([a-f0-9]{32})\/claim$/;
+const SESSION_ACTION_PATH = /^\/o\/([a-f0-9]{32})\/session$/;
 const MAX_FORM_BYTES = 8 * 1024;
 // The plan's budget for this page: 30 page views per IP per minute.
 const PAGE_WINDOW_MS = 60_000;
@@ -36,6 +38,8 @@ const PAGE_MAX = 30;
 // still not a useful oracle for guessing a token.
 const CLAIM_WINDOW_MS = 60 * 60_000;
 const CLAIM_MAX = 10;
+// Slot updates are rarer than claims; five an hour per connection is plenty.
+const SESSION_MAX = 5;
 
 const HTML_HEADERS = {
   'Cache-Control': 'no-store',
@@ -61,6 +65,16 @@ const PART_STATUS_TEXT = {
   RECONCILED: 'Reconciled',
 };
 
+const SESSION_STATUS_TEXT = {
+  INITIATED: 'Queued',
+  ACTIVE: 'Your turn',
+  PROCESSING: 'Payment being confirmed',
+  OBSERVED_SUCCESS: 'Confirmed',
+  FAILED: 'Not confirmed',
+  EXPIRED: 'Timed out',
+  CANCELLED: 'Cancelled',
+};
+
 const EVIDENCE_TEXT = {
   0: 'No report yet',
   1: 'Reported by the payer',
@@ -76,6 +90,9 @@ const CLAIM_ERRORS = {
   ORDER_CANCELLED: 'This order was cancelled. Please do not pay it.',
   NOT_FOUND: 'That part is not on this order.',
   RATE_LIMITED: 'Too many reports from this connection. Try again in an hour.',
+  SESSION_NOT_ACTIVE: 'Your turn has not started yet. Wait until the slot opens on the merchant\u2019s side.',
+  SESSION_EXPIRED: 'That slot timed out. Ask the merchant for a new one.',
+  SESSION_CLOSED: 'That slot is already finished.',
   INVALID_CLAIMED_VIA: 'That report could not be read.',
   INVALID: 'That report could not be read.',
 };
@@ -104,8 +121,14 @@ function clientIp(req) {
 /** Fixed-window limiter keyed by client IP, same shape as app.js. */
 function createLimiter({ windowMs, max }) {
   const hits = new Map();
+  function sweep(now) {
+    for (const [key, bucket] of hits) {
+      if (now - bucket.start >= windowMs) hits.delete(key);
+    }
+  }
   return function allow(ip) {
     const now = Date.now();
+    if (hits.size > 2048) sweep(now);
     const bucket = hits.get(ip);
     if (!bucket || now - bucket.start >= windowMs) {
       hits.set(ip, { start: now, count: 1 });
@@ -154,12 +177,13 @@ function crossSite(req) {
   return String(req.headers['sec-fetch-site'] || '') === 'cross-site';
 }
 
-function sendHtml(res, status, html) {
+function sendHtml(res, status, html, retryAfter = 0) {
   const body = Buffer.from(html, 'utf8');
   res.writeHead(status, {
     ...HTML_HEADERS,
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': body.length,
+    ...(retryAfter ? { 'Retry-After': String(retryAfter) } : {}),
   });
   res.end(body);
 }
@@ -212,6 +236,10 @@ function noticeBlock({ notice, error }) {
     const text = CLAIM_ERRORS[error] || 'That did not work. Check the details and try again.';
     return `<p class="banner warn" role="alert">${escapeHtml(text)}</p>`;
   }
+  if (notice === 'notified') {
+    return '<p class="banner ok" role="status">Thanks — the merchant knows you have paid. '
+      + 'They still confirm it against their bank statement.</p>';
+  }
   if (notice === 'claimed') {
     return '<p class="banner ok" role="status">Thanks — your report is with the merchant. '
       + 'It is not settlement yet: they confirm it against their bank statement.</p>';
@@ -219,9 +247,10 @@ function noticeBlock({ notice, error }) {
   return '';
 }
 
-function errorPage({ title, message, status }) {
+function errorPage({ title, message, status, retryAfter = 0 }) {
   return {
     status,
+    retryAfter,
     html: layout({
       title,
       body: `<h1>${escapeHtml(title)}</h1>
@@ -237,6 +266,8 @@ function headerBlock(order) {
   return `<header class="head">
   <p class="eyebrow">Payment request</p>
   <h1>${escapeHtml((order.merchant && order.merchant.name) || 'Merchant')}</h1>
+  ${order.group ? `<p class="share-for">Share for <strong>${escapeHtml(order.group.participantName)}</strong>
+    <span class="meta">· person ${escapeHtml(String(order.group.participantPosition))} of ${escapeHtml(String(order.group.participantCount))}</span></p>` : ''}
   <p class="amount">${escapeHtml(money(order.amountPaise))}</p>
   <p class="status"><span class="badge s-${escapeHtml(String(order.status).toLowerCase())}">${
     escapeHtml(ORDER_STATUS_TEXT[order.status] || order.status)}</span></p>
@@ -424,7 +455,29 @@ function receiptBlock(order, token) {
 
 // ─── page ─────────────────────────────────────────────────────────
 
-function renderOrderPage(order, { token, notice, error }) {
+function sessionBlock(order, token, sessions) {
+  if (!sessions || !sessions.length || order.status === 'CANCELLED') return '';
+  const rows = sessions.map(session => {
+    const waiting = session.status === 'INITIATED' || session.status === 'ACTIVE';
+    const controls = waiting ? `<form method="post" action="/o/${token}/session" class="slot-actions">
+      <input type="hidden" name="sessionId" value="${escapeHtml(session.id)}">
+      <button type="submit" name="action" value="paid">I have paid</button>
+      <button type="submit" name="action" value="cancel" class="secondary">Cancel</button>
+    </form>` : '<span class="meta">No action left on this slot.</span>';
+    return `<li>
+      <span class="pay-label"><strong>Part ${escapeHtml(String(session.partNo))}</strong> · ${escapeHtml(money(session.amountPaise))}
+        <span class="mono small">→ ${escapeHtml(session.accountVpa)}</span></span>
+      <span class="badge s-${escapeHtml(String(session.status).toLowerCase())}">${escapeHtml(SESSION_STATUS_TEXT[session.status] || session.status)}</span>
+      ${controls}
+    </li>`;
+  }).join('');
+  return `<h2>Payment slots</h2>
+<p class="meta">A slot is your turn to pay on a receiving account. Saying you have paid does not
+confirm it — the merchant still checks their bank statement.</p>
+<ul class="slots">${rows}</ul>`;
+}
+
+function renderOrderPage(order, { token, notice, error, sessions }) {
   return layout({
     title: `${money(order.amountPaise)} to ${(order.merchant && order.merchant.name) || 'merchant'}`,
     body: `${headerBlock(order)}
@@ -432,6 +485,7 @@ ${noticeBlock({ notice, error })}
 ${progressBlock(order)}
 ${partsBlock(order)}
 ${payBlock(order, token)}
+${sessionBlock(order, token, sessions)}
 ${claimBlock(order, token)}
 ${receiptBlock(order, token)}`,
   });
@@ -443,10 +497,11 @@ ${receiptBlock(order, token)}`,
  * @param {object} o
  * @param {import('node:sqlite').DatabaseSync} o.db
  */
-export function createPayerPage({ db }) {
+export function createPayerPage({ db, onRequest = req => req }) {
   if (!db) throw new Error('createPayerPage requires a database');
   const allowPage = createLimiter({ windowMs: PAGE_WINDOW_MS, max: PAGE_MAX });
   const allowClaim = createLimiter({ windowMs: CLAIM_WINDOW_MS, max: CLAIM_MAX });
+  const allowSession = createLimiter({ windowMs: CLAIM_WINDOW_MS, max: SESSION_MAX });
   let css = null;
 
   function servedCss() {
@@ -456,12 +511,13 @@ export function createPayerPage({ db }) {
 
   function page(req, res, url, token) {
     if (!allowPage(clientIp(req))) {
-      const { status, html } = errorPage({
+      const { status, html, retryAfter } = errorPage({
         status: 429,
         title: 'Too many requests',
         message: 'This link has been opened a lot from this connection. Wait a minute and try again.',
+        retryAfter: PAGE_WINDOW_MS / 1000,
       });
-      return sendHtml(res, status, html);
+      return sendHtml(res, status, html, retryAfter);
     }
 
     let order;
@@ -481,20 +537,28 @@ export function createPayerPage({ db }) {
     }
 
     const error = String(url.searchParams.get('err') || '');
-    const notice = url.searchParams.get('claimed') ? 'claimed' : '';
+    const notice = url.searchParams.get('claimed') ? 'claimed'
+      : url.searchParams.get('notified') ? 'notified' : '';
+    let sessions = [];
+    try {
+      sessions = listSessions(db, { orderId: order.id, limit: 20 });
+    } catch {
+      sessions = [];
+    }
     // A rejected report still leaves a perfectly good page to look at, so the
     // error is a banner, not a 4xx on the order itself.
-    return sendHtml(res, 200, renderOrderPage(order, { token, notice, error }));
+    return sendHtml(res, 200, renderOrderPage(order, { token, notice, error, sessions }));
   }
 
   async function claim(req, res, token) {
     if (!allowClaim(clientIp(req))) {
-      const { status, html } = errorPage({
+      const { status, html, retryAfter } = errorPage({
         status: 429,
         title: 'Too many reports',
         message: 'Too many reports came from this connection. Try again in an hour.',
+        retryAfter: CLAIM_WINDOW_MS / 1000,
       });
-      return sendHtml(res, status, html);
+      return sendHtml(res, status, html, retryAfter);
     }
     if (crossSite(req)) {
       const { status, html } = errorPage({
@@ -528,7 +592,60 @@ export function createPayerPage({ db }) {
     }
   }
 
+  async function sessionAction(req, res, token) {
+    if (!allowSession(clientIp(req))) {
+      const { status, html, retryAfter } = errorPage({
+        status: 429,
+        title: 'Too many updates',
+        message: 'Too many updates came from this connection. Try again in an hour.',
+        retryAfter: CLAIM_WINDOW_MS / 1000,
+      });
+      return sendHtml(res, status, html, retryAfter);
+    }
+    if (crossSite(req)) {
+      const { status, html } = errorPage({
+        status: 403,
+        title: 'Blocked',
+        message: 'Updates must be sent from this page.',
+      });
+      return sendHtml(res, status, html);
+    }
+
+    let form;
+    try {
+      form = await readForm(req);
+    } catch {
+      return redirect(res, `/o/${token}?err=INVALID`);
+    }
+
+    try {
+      // The token is the only credential here, so the session must belong to
+      // this order — an unknown id reads exactly like one on another order.
+      const order = getPublicOrder(db, token);
+      const session = getSession(db, String(form.sessionId || ''));
+      if (session.orderId !== order.id) throw new NotFoundError('Session not found');
+      if (form.action === 'cancel') {
+        cancelSession(db, session.id);
+        return redirect(res, `/o/${token}`);
+      }
+      markPaid(db, session.id);
+      return redirect(res, `/o/${token}?notified=1`);
+    } catch (err) {
+      if (err instanceof NotFoundError) {
+        const { status, html } = errorPage({
+          status: 404,
+          title: 'Link not found',
+          message: 'This payment link is not valid. Ask the merchant for a fresh one.',
+        });
+        return sendHtml(res, status, html);
+      }
+      const code = err && err.code ? String(err.code) : 'INVALID';
+      return redirect(res, `/o/${token}?err=${encodeURIComponent(code)}`);
+    }
+  }
+
   async function handle(req, res, url, path, method) {
+    req = onRequest(req) || req;
     if (path === '/o/static/receipt.css') {
       if (method !== 'GET' && method !== 'HEAD') {
         res.writeHead(405, { Allow: 'GET, HEAD' });
@@ -552,6 +669,15 @@ export function createPayerPage({ db }) {
         return res.end();
       }
       return claim(req, res, claimMatch[1]);
+    }
+
+    const sessionMatch = SESSION_ACTION_PATH.exec(path);
+    if (sessionMatch) {
+      if (method !== 'POST') {
+        res.writeHead(405, { Allow: 'POST' });
+        return res.end();
+      }
+      return sessionAction(req, res, sessionMatch[1]);
     }
 
     const pageMatch = PAGE_PATH.exec(path);

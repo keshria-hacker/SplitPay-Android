@@ -1,8 +1,12 @@
 /* ═══════════════════════════════════════════════════════════════════
    SplitPay — gateway.js   (load after merchant.js, before bridge.js)
 
-   Optional "Connected mode". Everything here is inert unless the native
-   SplitPayGateway bridge exists AND a merchant gateway is configured.
+   Merchant orders, hosted one of two ways:
+
+     THIS PHONE (default)   local.js keeps the order book in the app and
+                            the QR carries the plan — no server, no setup.
+     SELF-HOSTED GATEWAY    the optional server in `server/`, for merchants
+                            who want one order book across devices.
 
    Two very different users share this module:
 
@@ -38,6 +42,48 @@ const Gateway = (() => {
 
   const native = () => (window.SplitPayGateway && typeof window.SplitPayGateway.gatewayConfig === 'function')
     ? window.SplitPayGateway : null;
+
+  // ─── HOSTING ──────────────────────────────────────────────────────
+
+  const HOST_KEY = 'sp_host';          // explicit merchant choice
+
+  function _savedHost () {
+    try {
+      const v = localStorage.getItem(HOST_KEY);
+      return v === 'server' || v === 'local' ? v : '';
+    } catch { return ''; }
+  }
+
+  /**
+   * `local` (this phone) or `server` (a configured self-hosted gateway).
+   * An explicit choice wins; otherwise a connected gateway means server,
+   * and everything else means the phone. Local hosting never needs the
+   * native bridge, so it also works in a plain browser build.
+   */
+  function hostMode () {
+    const saved = _savedHost();
+    if (saved === 'local') return 'local';
+    if (saved === 'server') return available() ? 'server' : 'local';
+    return (available() && _cfg.connected) ? 'server' : 'local';
+  }
+
+  function isLocalHost () { return hostMode() === 'local'; }
+  /** Whether merchant order screens have somewhere to keep their orders. */
+  function canHostOrders () { return isLocalHost() || isConnected(); }
+
+  function setHost (mode) {
+    if (mode !== 'local' && mode !== 'server') return;
+    try { localStorage.setItem(HOST_KEY, mode); } catch { /* session-only */ }
+    _merchantOrder = null;
+    _sessions = [];
+    _sessionsAt = 0;
+    _stopPolling();
+    _renderConnectState();
+    _mGo('m1');
+    toast(mode === 'local' ? 'Orders hosted on this phone' : 'Orders hosted by your gateway');
+    haptic('light');
+    gwLoadHomeTotals(true);
+  }
 
   // ─── TRANSPORT ────────────────────────────────────────────────────
 
@@ -124,6 +170,12 @@ const Gateway = (() => {
 
   function test() { return invoke('gatewayTest', []); }
 
+  /** Merchant profile for a local order (name + receiving accounts). */
+  function _merchantProfile () {
+    const m = (typeof Storage !== 'undefined' && Storage.merchant) || { name: '', accounts: [] };
+    return { name: m.name || '', accounts: (m.accounts || []).slice() };
+  }
+
   // ─── PAYER: LOAD A MERCHANT ORDER ─────────────────────────────────
 
   function isOrderQr(r) { return !!(r && r.orderToken); }
@@ -140,6 +192,18 @@ const Gateway = (() => {
     return invoke('gatewayClaimPart', [
       token, partNo, utr || '', ref.txnRef || '', ref.approvalRef || '',
     ]);
+  }
+
+  /**
+   * A plan carried by the QR itself (merchant hosting on their phone).
+   * No request is made: the payer may be completely offline, which is the
+   * point of hosting in-app.
+   */
+  function attachLocalOrder (order, scanned) {
+    const plan = (typeof LocalHost !== 'undefined') ? LocalHost.planFromScan(order, scanned) : null;
+    if (!plan) { toast('This QR does not match its payment plan', true); return false; }
+    applyPayerOrder(plan);
+    return true;
   }
 
   /**
@@ -275,10 +339,16 @@ const Gateway = (() => {
   function observedCredit(amount, utr) {
     const rupees = Math.round(Number(amount));
 
+    // On-phone LAN host: a payer reported a part on the browser page. Same
+    // rule — the report is an alert while the merchant's device decides.
+    // Drained first so a poll whose amount matches a PENDING part below
+    // cannot swallow the payer's claim.
+    _applyHostClaims();
+
     // Merchant side first: a credit detected while an order is open on the
     // Receive screen belongs to that order. Reported as an alert only.
     const order = _merchantOrder;
-    if (isConnected() && order && Array.isArray(order.parts)) {
+    if (canHostOrders() && order && Array.isArray(order.parts)) {
       const part = order.parts.find(p => p.status === 'PENDING' && p.amountPaise / 100 === rupees);
       if (part) {
         observePart(order.id, part.partNo, utr)
@@ -287,7 +357,6 @@ const Gateway = (() => {
         return;
       }
     }
-
     // Payer side, only while a sequence is actually running: the UTR is
     // useful evidence on the claim, but confirmation still goes through
     // the normal "did it work?" sheet.
@@ -308,6 +377,71 @@ const Gateway = (() => {
   function utrFor(partNo) { return _lastUtr[partNo - 1] || ''; }
 
   /**
+   * Payer reports that arrived on the on-phone host since the last look.
+   * The host stores them (one per claim); the order's parts are refreshed
+   * from the same store so a report shows up without a manual reload.
+   */
+  function _drainHostClaims() {
+    if (typeof LanHost === 'undefined' || typeof LanHost !== 'object') return [];
+    if (typeof window.SplitPayHost === 'undefined' || !window.SplitPayHost) return [];
+    try {
+      const evs = JSON.parse(window.SplitPayHost.hostEvents() || '[]');
+      return Array.isArray(evs) ? evs.filter(e => e && e.type === 'claim') : [];
+    } catch (_) { return []; }
+  }
+
+  /**
+   * Apply every payer claim the host drained to the phone's own order book:
+   * the part moves to OBSERVED with the payer's UTR, exactly as if the
+   * merchant had marked it. Still an alert — reconciliation stays separate.
+   */
+  function _applyHostClaims(eventsArg) {
+    const events = Array.isArray(eventsArg) ? eventsArg.filter(e => e && e.type === 'claim')
+      : _drainHostClaims();
+    if (!events.length || !_merchantOrder) return;
+    events.forEach(ev => {
+      if (ev && ev.type === 'claim' && ev.orderId === _merchantOrder.id && ev.partNo) {
+        toast('Payer reported part ' + ev.partNo + ' — check your bank alerts');
+        observePart(ev.orderId, Number(ev.partNo), ev.utr || '')
+          .then(() => { _refreshHostedOrder(); _resyncHostOrder(); })
+          .catch(() => {});
+      }
+    });
+    _refreshHostedOrder();
+  }
+
+  /** Entry point for host.js: apply events it drained from the LAN host. */
+  function applyHostEvents(events) { _applyHostClaims(events); }
+
+  /**
+   * Push the phone's current part statuses to the LAN host so a payer's open
+   * page reflects a merchant mark (OBSERVED) instead of staying PENDING.
+   */
+  function _resyncHostOrder() {
+    const order = _merchantOrder;
+    if (!order || !isLocalHost() || !order.token) return;
+    if (typeof LanHost === 'undefined' || typeof LanHost.shareOrder !== 'function') return;
+    if (typeof LanHost.isRunning === 'function' && !LanHost.isRunning()) return;
+    try {
+      const fresh = (typeof LocalHost !== 'undefined' && LocalHost.get)
+        ? (LocalHost.get(order.id) || order) : order;
+      LanHost.shareOrder(fresh);
+    } catch (_) { /* host unavailable */ }
+  }
+
+  function _refreshHostedOrder() {
+    const order = _merchantOrder;
+    if (!order || !isLocalHost()) return;
+    try {
+      const fresh = LocalHost.get(order.id);
+      if (fresh && Array.isArray(fresh.parts)) {
+        _merchantOrder = fresh;
+        renderMerchantOrder();
+      }
+    } catch (_) { /* local store unavailable */ }
+  }
+
+  /**
    * Rebuild the per-run "already claimed" set after a resume. Parts the old
    * session confirmed are not reported again; only parts still open are.
    */
@@ -323,7 +457,10 @@ const Gateway = (() => {
   let _ordersAt = 0;          // when _orders was last fetched, for the home cache
   let _homeBusy = false;
 
-  function listOrders() { return invoke('gatewayListOrders', []); }
+  function listOrders() {
+    if (isLocalHost()) return Promise.resolve(LocalHost.list());
+    return invoke('gatewayListOrders', []);
+  }
 
   function _money(v) { return '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN'); }
 
@@ -347,7 +484,12 @@ const Gateway = (() => {
       totals.reconciled += Number(o.reconciledPaise || 0) / 100;
       (o.parts || []).forEach(p => {
         // Level 0 means "not reported" — never count money against it.
-        if (Number(p.evidenceLevel || 0) >= 1) totals.claimed += Number(p.amountPaise || 0) / 100;
+        // Local orders carry a status instead of a level: anything past
+        // PENDING has been reported by someone on this phone.
+        const reported = p.evidenceLevel != null
+          ? Number(p.evidenceLevel) >= 1
+          : !!p.status && p.status !== 'PENDING';
+        if (reported) totals.claimed += Number(p.amountPaise || 0) / 100;
       });
     });
     return totals;
@@ -370,10 +512,10 @@ const Gateway = (() => {
    */
   async function gwLoadHomeTotals(force) {
     if (!$('mh-claimed')) return;
-    if (!isConnected()) {
+    if (!canHostOrders()) {
       _orders = [];
       ['mh-claimed', 'mh-observed', 'mh-reconciled'].forEach(id => setText(id, '−'));
-      setText('mh-refreshed', 'connect a gateway');
+      setText('mh-refreshed', 'no order host');
       return;
     }
     if (!force && _ordersAt && Date.now() - _ordersAt < 60000) { _paintTodayTotals(); return; }
@@ -440,11 +582,11 @@ const Gateway = (() => {
 
   async function gwLoadOrders() {
     const note = $('ol-note');
-    if (!isConnected()) {
+    if (!canHostOrders()) {
       _orders = [];
       renderOrderList([]);
       if (note) {
-        note.textContent = 'Connected mode is off. Add a gateway under Receive → Connected mode.';
+        note.textContent = 'Order hosting is off. Choose a host under Receive → Order hosting.';
         note.style.display = '';
       }
       return;
@@ -472,7 +614,7 @@ const Gateway = (() => {
   function gwOpenOrder(id) {
     const picked = _orders.find(o => o.id === id);
     if (!picked) return;
-    _merchantOrder = picked;
+    _merchantOrder = isLocalHost() ? LocalHost.get(id) : picked;
     _sessions = [];
     _sessionsAt = 0;
     renderMerchantOrder();
@@ -484,16 +626,29 @@ const Gateway = (() => {
   // ─── MERCHANT: ORDERS ─────────────────────────────────────────────
 
   function createOrder(amountRupees, note) {
+    if (isLocalHost()) {
+      return Promise.resolve().then(() => LocalHost.create({
+        amountRupees,
+        note: note || '',
+        merchant: _merchantProfile(),
+      }));
+    }
     // The fourth argument (merchantOrderId) is part of the native signature;
     // omit it and the bridge hands Kotlin a null for a non-null parameter.
     return invoke('gatewayCreateOrder', [String(amountRupees), note || '', '']);
   }
 
   function observePart(orderId, partNo, utr) {
+    if (isLocalHost()) {
+      return Promise.resolve().then(() => LocalHost.observe(orderId, partNo, utr || ''));
+    }
     return invoke('gatewayObservePart', [orderId, partNo, utr || '']);
   }
 
-  function cancelOrder(orderId) { return invoke('gatewayCancelOrder', [orderId]); }
+  function cancelOrder(orderId) {
+    if (isLocalHost()) return Promise.resolve().then(() => LocalHost.cancel(orderId));
+    return invoke('gatewayCancelOrder', [orderId]);
+  }
 
   /**
    * Match a statement against the order. `dryRun` returns the decisions the
@@ -504,6 +659,14 @@ const Gateway = (() => {
    */
   function reconcile(orderId, payload, { dryRun = false } = {}) {
     const source = payload || {};
+    if (isLocalHost()) {
+      if (source.csv) {
+        return Promise.reject(Object.assign(
+          new Error('Statement files need the laptop gateway — paste the credit lines here'),
+          { code: 'NO_FILE_IMPORT' }));
+      }
+      return Promise.resolve().then(() => LocalHost.reconcile(orderId, source.entries || [], dryRun));
+    }
     if (source.csv) return invoke('gatewayReconcileCsv', [orderId, source.csv, dryRun]);
     return invoke('gatewayReconcile', [orderId, JSON.stringify(source.entries || []), dryRun]);
   }
@@ -526,9 +689,18 @@ const Gateway = (() => {
 
   const OPEN_SESSION = ['INITIATED', 'ACTIVE', 'PROCESSING'];
 
-  function listSessions(orderId) { return invoke('gatewayListSessions', [orderId]); }
-  function openSession(orderId, partNo) { return invoke('gatewayCreateSession', [orderId, partNo]); }
-  function sessionAction(sessionId, action) { return invoke('gatewaySessionAction', [sessionId, action]); }
+  function listSessions(orderId) {
+    if (isLocalHost()) return Promise.resolve().then(() => LocalHost.sessions(orderId));
+    return invoke('gatewayListSessions', [orderId]);
+  }
+  function openSession(orderId, partNo) {
+    if (isLocalHost()) return Promise.resolve().then(() => LocalHost.startSession(orderId, partNo));
+    return invoke('gatewayCreateSession', [orderId, partNo]);
+  }
+  function sessionAction(sessionId, action) {
+    if (isLocalHost()) return Promise.resolve().then(() => LocalHost.sessionAction(sessionId, action));
+    return invoke('gatewaySessionAction', [sessionId, action]);
+  }
 
   function _sessionFor(partNo) {
     return _sessions.find(s => s.partNo === partNo) || null;
@@ -636,7 +808,7 @@ const Gateway = (() => {
   async function gwLoadSessions(force) {
     const order = _merchantOrder;
     if (!order || !$('gq-slots')) return [];
-    if (!isConnected()) { _sessions = []; renderSessions(); return []; }
+    if (!canHostOrders()) { _sessions = []; renderSessions(); return []; }
     if (_sessionsBusy) return _sessions;
     if (!force && _sessionsAt && Date.now() - _sessionsAt < 2500) { renderSessions(); return _sessions; }
     _sessionsBusy = true;
@@ -655,7 +827,7 @@ const Gateway = (() => {
   }
 
   async function startSlot(partNo) {
-    if (!isConnected()) { toast('Connect a gateway first', true); return; }
+    if (!canHostOrders()) { toast('No order host is active', true); return; }
     if (!_merchantOrder) return;
     haptic('light');
     try {
@@ -665,6 +837,25 @@ const Gateway = (() => {
     } catch (err) {
       toast(err.message, true);
       gwLoadSessions(true);
+    }
+  }
+
+  /**
+   * Merchant marks a part as reported by hand (cash confirmation, a credit
+   * alert seen elsewhere). Still only an alert — reconciliation is separate.
+   */
+  async function markPartPaid (partNo) {
+    const order = _merchantOrder;
+    if (!order) return;
+    haptic('medium');
+    try {
+      await observePart(order.id, partNo, '');
+      await gwLoadSessions(true);
+      await gwRefresh();
+      _resyncHostOrder();
+      toast('Part ' + partNo + ' marked reported — still an alert, not settlement');
+    } catch (err) {
+      toast(err.message, true);
     }
   }
 
@@ -743,19 +934,63 @@ const Gateway = (() => {
 
   // ─── MERCHANT UI ──────────────────────────────────────────────────
 
+  function _hostOn() {
+    return typeof LanHost !== 'undefined' && typeof LanHost.isRunning === 'function' && LanHost.isRunning();
+  }
+
   function _renderConnectState() {
+    const mode = hostMode();
+    const local = mode === 'local';
     const connected = isConnected();
     const msg = $('gw-msg');
     const card = $('gw-order-card');
+    const fields = $('gw-server-fields');
+
     if (msg) {
-      msg.textContent = available()
-        ? (connected
-          ? 'Connected to ' + (_cfg.url || '').replace(/^https:\/\//, '') + ' as ' + _cfg.merchantId
-          : 'Not connected. Orders stay on this device until you connect.')
-        : 'Connected mode needs the SplitPay Android app.';
+      if (local) {
+        msg.textContent = 'Orders are kept in this app. No server, no account — the QR carries the plan, ' +
+          'so a SplitPay payer works offline too.';
+      } else if (connected) {
+        msg.textContent = 'Connected to ' + (_cfg.url || '').replace(/^https:\/\//, '') + ' as ' + _cfg.merchantId;
+      } else {
+        msg.textContent = 'Add your gateway URL, merchant ID and key to host orders on it.';
+      }
     }
-    if (card) card.style.display = connected ? '' : 'none';
-    if (connected) {
+    if (fields) fields.style.display = local ? 'none' : '';
+    const fileLabel = $('gq-file-label');
+    if (fileLabel) fileLabel.style.display = local ? 'none' : '';
+    if (card) card.style.display = canHostOrders() ? '' : 'none';
+    const tag = $('gw-order-tag');
+    if (tag) tag.textContent = local ? 'this phone' : 'gateway';
+
+    if (typeof toggleClass === 'function') {
+      toggleClass('gw-host-local', 'on', local);
+      toggleClass('gw-host-server', 'on', !local);
+    }
+    if (typeof setAttr === 'function') {
+      setAttr('gw-host-local', 'aria-pressed', String(local));
+      setAttr('gw-host-server', 'aria-pressed', String(!local));
+    }
+
+    // On-phone LAN host summary: only meaningful while hosting is on.
+    const hostNote = $('gw-host-note');
+    if (hostNote) {
+      const on = typeof LanHost !== 'undefined' && LanHost.isRunning();
+      hostNote.style.display = on ? '' : 'none';
+      if (on) hostNote.textContent = 'Hosting on this Wi-Fi: ' + LanHost.origin().replace(/^http:\/\//, '') +
+        ' · open an order and its link is on the order screen.';
+    }
+    if (typeof LanHost !== 'undefined' && typeof LanHost.renderHostCard === 'function') {
+      LanHost.renderHostCard();
+    }
+    if (local) {
+      const hmsg = $('gw-msg');
+      if (hmsg && typeof LanHost !== 'undefined' && LanHost.isRunning()) {
+        hmsg.textContent = 'Orders stay on this phone. Hosting over Wi-Fi is on — a payer on the same network can open each order link.';
+      }
+    }
+
+    if (!local) {
       setValue('gw-url', _cfg.url);
       setValue('gw-mid', _cfg.merchantId);
       setValue('gw-key', '');
@@ -765,6 +1000,7 @@ const Gateway = (() => {
   function gwSave() {
     try {
       Gateway.connect(getValue('gw-url'), getValue('gw-mid'), getValue('gw-key'));
+      try { localStorage.setItem(HOST_KEY, 'server'); } catch { /* session-only */ }
       toast('Connected');
       haptic('medium');
     } catch (err) {
@@ -774,6 +1010,7 @@ const Gateway = (() => {
   }
 
   async function gwTest() {
+    if (isLocalHost()) { toast('Orders are hosted on this phone', true); return; }
     if (!isConnected()) { toast('Save a connection first', true); return; }
     try {
       const profile = await Gateway.test();
@@ -793,7 +1030,7 @@ const Gateway = (() => {
   }
 
   async function gwCreateOrder() {
-    if (!isConnected()) { toast('Connect a gateway first', true); return; }
+    if (!canHostOrders()) { toast('Add a gateway first, or switch hosting to this phone', true); return; }
     const r = Validator.amount(getValue('gw-amt'));
     if (!r.ok) { _mShake('gw-amt'); toast(r.msg, true); return; }
     const btn = $('gw-create-btn');
@@ -805,6 +1042,10 @@ const Gateway = (() => {
       _sessionsAt = 0;
       setValue('gw-amt', '');
       setValue('gw-note', '');
+      if (isLocalHost() && typeof LanHost !== 'undefined' && typeof LanHost.shareOrder === 'function') {
+        const token = LanHost.shareOrder(order);
+        if (token) order.token = token;
+      }
       renderMerchantOrder();
       _mGo('m3');
       _startPolling();
@@ -834,7 +1075,12 @@ const Gateway = (() => {
 
     let mat;
     try { mat = _mQrMatrix(order.orderUri); }
-    catch (_) { toast('Could not draw the order QR', true); return; }
+    catch (_) {
+      toast(isLocalHost()
+        ? 'This plan is too large for one QR — use fewer receiving accounts'
+        : 'Could not draw the order QR', true);
+      return;
+    }
     _mPaintQr($('gq-canvas'), mat, Math.max(4, Math.ceil(720 / (mat.n + 8))), 4);
 
     setText('gq-name', (order.merchant && order.merchant.name) || 'Payment request');
@@ -843,28 +1089,59 @@ const Gateway = (() => {
     setText('gq-note', order.note || 'Ask the customer to scan this with SplitPay.');
     setText('gq-status', _statusLabel(order.status));
 
+    const local = isLocalHost();
     setHtml('gq-parts', order.parts.map(p => {
       const tone = p.status === 'RECONCILED' ? 'var(--ok)' : p.status === 'OBSERVED' ? 'var(--warn, #b45309)' : 'var(--ink-mute, #666)';
+      // With no shared server, this phone's bank alerts (or the merchant)
+      // are the only source of a report — give that a button.
+      const mark = local && p.status === 'PENDING'
+        ? '<div class="slot-actions"><button type="button" class="btn btn-ghost btn-sm slot-btn" ' +
+          'onclick="gwMarkPaid(' + p.partNo + ')">Mark paid</button></div>'
+        : '';
       return `<div class="macct sm">
         <div class="macct-n">${p.partNo}</div>
         <div class="macct-body">
           <div class="macct-upi">₹${Number(p.amount).toLocaleString('en-IN')} → ${esc(p.accountVpa)}</div>
           <div class="macct-tag" style="color:${tone};">${esc(_statusLabel(p.status))}${p.utr ? ' · UTR ' + esc(p.utr) : ''}${p.txnRef ? ' · Txn ' + esc(p.txnRef) : ''}</div>
         </div>
+        ${mark}
       </div>`;
     }).join(''));
 
     setText('gq-observed', 'Reported ₹' + Number(order.observedAmount).toLocaleString('en-IN') +
       ' · Reconciled ₹' + Number(order.reconciledAmount).toLocaleString('en-IN'));
 
+    const hostBox = $('gq-host-link');
+    if (hostBox) {
+      // The host may have been started after the order was created, or this
+      // view was rebuilt from LocalHost (which stores no token) — share now.
+      if (local && !order.token && typeof LanHost !== 'undefined'
+          && typeof LanHost.shareOrder === 'function' && LanHost.isRunning && LanHost.isRunning()) {
+        const token = LanHost.shareOrder(order);
+        if (token) order.token = token;
+      }
+      const link = (local && typeof LanHost !== 'undefined' && order.token) ? LanHost.linkFor(order) : '';
+      hostBox.style.display = link ? '' : 'none';
+      const a = $('gq-host-url');
+      if (a) { a.textContent = link; a.onclick = (e) => { e.preventDefault(); _hostCopy(link); }; }
+    }
+
     renderSessions();
     _startClocks();
+  }
+
+  function _hostCopy(link) {
+    if (!link) return;
+    if (typeof copyTextSafe === 'function') copyTextSafe(link, 'Order link copied');
+    else if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => toast('Order link copied'), () => {});
   }
 
   async function gwRefresh() {
     if (!_merchantOrder) return;
     try {
-      const fresh = await Gateway.fetchOrder(_merchantOrder.token);
+      const fresh = isLocalHost()
+        ? LocalHost.get(_merchantOrder.id)
+        : await Gateway.fetchOrder(_merchantOrder.token);
       if (fresh) { _merchantOrder = fresh; renderMerchantOrder(); }
     } catch (_) { /* keep the last-known view */ }
     gwLoadSessions();
@@ -937,6 +1214,7 @@ const Gateway = (() => {
   }
 
   function gwStatementFile(input) {
+    if (isLocalHost()) { toast('Paste the credit lines here — file import needs the laptop gateway', true); return; }
     if (!isConnected()) { toast('Connect the gateway first', true); return; }
     const file = input && input.files && input.files[0];
     if (!file) return;
@@ -1019,7 +1297,7 @@ const Gateway = (() => {
   }
 
   async function gwPreviewStatement() {
-    if (!isConnected()) { toast('Connect the gateway first', true); return; }
+    if (!canHostOrders()) { toast('No order host is active', true); return; }
     if (!_merchantOrder) { toast('Open an order first', true); return; }
     let source;
     try { source = _statementSource(); }
@@ -1054,7 +1332,7 @@ const Gateway = (() => {
   }
 
   async function gwCommitStatement() {
-    if (!isConnected()) { toast('Connect the gateway first', true); return; }
+    if (!canHostOrders()) { toast('No order host is active', true); return; }
     if (!_merchantOrder) { toast('Open an order first', true); return; }
     let source;
     try { source = _statementSource(); }
@@ -1082,7 +1360,8 @@ const Gateway = (() => {
 
   return Object.freeze({
     available, isConnected, config, loadConfig, connect, disconnect, test,
-    isOrderQr, attachToPayFlow, fetchOrder, claimPart, reportPart, observedCredit,
+    isOrderQr, attachToPayFlow, attachLocalOrder, fetchOrder, claimPart, reportPart, observedCredit, applyHostEvents,
+    hostMode, isLocalHost, canHostOrders, setHost, markPartPaid,
     utrFor, isPlanLocked, _renderOrderLock, seedReported,
     listOrders, renderOrderList, gwOpenOrders, gwLoadOrders, gwOpenOrder,
     createOrder, merchantOrder, observePart, cancelOrder, reconcile,
@@ -1110,6 +1389,9 @@ function gwOpenOrders()  { return Gateway.gwOpenOrders(); }
 function gwLoadHomeTotals(force) { return Gateway.gwLoadHomeTotals(force); }
 function gwLoadOrders()  { return Gateway.gwLoadOrders(); }
 function gwOpenOrder(id) { return Gateway.gwOpenOrder(id); }
+function gwMarkPaid(partNo)   { return Gateway.markPartPaid(partNo); }
+function gwHostLocal()       { return Gateway.setHost('local'); }
+function gwHostServer()      { return Gateway.setHost('server'); }
 function gwStartSlot(partNo) { return Gateway.startSlot(partNo); }
 function gwSlotPaid(partNo)   { return Gateway.slotPaid(partNo); }
 function gwCancelSlot(partNo) { return Gateway.cancelSlot(partNo); }

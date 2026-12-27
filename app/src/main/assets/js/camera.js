@@ -179,6 +179,14 @@ function handleScan(data) {
 
     if (intent === 'merchant') { merchantImportScan(r); return; }
 
+    // A merchant hosting orders on their phone puts the whole plan in the
+    // QR, so this path needs no connection and no gateway.
+    if (r.localOrder) {
+      if (typeof Gateway === 'undefined') { toast('This QR needs the SplitPay app', true); return; }
+      Gateway.attachLocalOrder(r.localOrder, r);
+      return;
+    }
+
     // Connected-mode merchant order: the gateway owns the part plan, so a
     // local split would be a different set of transactions. Load it (or
     // refuse) instead of silently falling back to local math.

@@ -6,10 +6,8 @@ below.
 
 ## Before you start
 
-- **No LICENSE file exists in this repository yet.** Check with the
-  maintainer about the project's license before submitting a
-  significant contribution, and don't assume any particular license
-  applies until one is added.
+- **The project is MIT licensed** (see [LICENSE](LICENSE)). By contributing,
+  you agree that your changes are released under the same license.
 - For anything more than a small fix, please open an issue first to
   discuss the approach — especially for anything touching the payment
   flow (`split.js`, `runner.js`) or the QR/UPI format (`upiqr.js`), where
@@ -28,6 +26,16 @@ python3 -m http.server 8000
 `bridge.js` detects the absence of `window.AndroidBridge` and falls back
 to plain Web APIs, so most flows (Pay, Receive, QR scanning via file
 upload, share, copy) work in a desktop browser without any native build.
+
+For the optional gateway under `server/` you need Node.js 22.13+ and there is
+no `npm install` step:
+
+```bash
+cd server
+npm test        # fast suite: node --test
+npm run setup   # optional: create .env with a random admin token
+npm start       # gateway at http://localhost:8080
+```
 
 To build and run the actual Android app you'll need Android Studio (or
 the command line with JDK 17) — see the **Building** section in
@@ -96,8 +104,26 @@ introducing new ones:
   the pattern, including keeping the license/attribution alongside it)
   rather than linking to a CDN — a previous version of this app linked
   Google Fonts remotely, which silently contradicted its own "fully
-  offline" claims. The About → Update tab is the one intentional network
-  exception: it checks GitHub only after the user taps the button.
+  offline" claims. The only intentional network paths are chosen by the user:
+  the About → Update tab's GitHub check (runs only after the button tap),
+  gateway hosting against a URL the merchant configures, and the optional
+  **Host on this phone** listener, which serves the local Wi-Fi only and makes
+  no outbound requests.
+
+- **`server/` has zero npm dependencies.** Use Node built-ins only
+  (`node:sqlite` for storage). Do not add a package unless the project agrees
+  first; tests use `node --test`.
+- **The admin console is server-rendered HTML with no build step and no CDN
+  assets.** Escape all page data on the server and put every mutating form
+  behind the session CSRF token. `public/admin.js` is optional enhancement only.
+- **Documentation is part of the change.** A new route or environment
+  variable must be added to `server/openapi.yaml` and `server/.env.example`
+  (`npm test` runs `test/docs-contract.test.js` and fails when they drift).
+  Update `README.md`, `APP.md`, `server/README.md`, `SECURITY.md` and the
+  deployment guides when behaviour changes.
+- **App scripts stay plain `<script>` tags in load order.** There is no
+  bundler; a new module needs a `<script>` entry in `index.html` and a banner
+  comment.
 
 ## Testing your change
 
@@ -120,14 +146,22 @@ baselines — review the generated PNGs, do not update them just to make a red
 check green. The committed baselines are rendered by the Ubuntu CI runner (run
 the Gateway workflow with `update_baselines: true` and commit the artifact), so
 a local visual run on Windows or macOS may report differences that are only
-font rendering. There is **no committed suite for the app's web layer outside
-these browser checks**, so still verify JS/UI changes in a browser before
-opening a PR, and consider adding tests under a `tests/` directory if you're
-touching logic-heavy code:
+font rendering. There is **no DOM/browser test suite for the app's web layer**
+beyond these browser checks, but the gateway's suite does load the app's pure
+JS in a Node `vm` to check cross-contract behaviour (`server/test/app-contract.test.js`
+for `upiqr.js` + `gateway.js`, `server/test/app-host.test.js` for `host.js`
+against a fake `window.SplitPayHost`). The gateway suite covers split
+planning, enrollment/auth, orders, claims, reconciliation, statement parsing,
+payment sessions, payer pages, group bills, daily close and CSV export,
+admin-console auth/CSRF, webhooks, backups and the `.env.example`/OpenAPI
+contracts. The browser checks also cover the console Groups and Reports pages.
+Still verify JS/UI changes in a browser
+before opening a PR, and consider adding tests under a `tests/` directory if
+you're touching logic-heavy code:
 
 - **Pure logic** (`upiqr.js`, `validator.js`, `split.js`'s math
-  functions) has no DOM dependency and can be unit-tested by loading the
-  file with Node's `vm` module — no browser needed. Cover round-trips
+  functions, `host.js` helpers) has no DOM dependency and can be unit-tested by
+  loading the file with Node's `vm` module — no browser needed. Cover round-trips
   *and* malformed/hostile input (bad percent-encoding, over-length
   fields, values at your stated limits like the 12-account cap).
 - **UI flows** are straightforward to drive with a headless browser
