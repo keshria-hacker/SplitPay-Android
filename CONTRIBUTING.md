@@ -38,7 +38,7 @@ npm start       # gateway at http://localhost:8080
 ```
 
 To build and run the actual Android app you'll need Android Studio (or
-the command line with JDK 17) — see the **Building** section in
+the command line with JDK 25 for the Gradle daemon) — see the **Building** section in
 [README.md](README.md).
 
 ## Project conventions
@@ -127,9 +127,14 @@ introducing new ones:
 
 ## Testing your change
 
+Read [Architecture](ARCHITECTURE.md) before changing the host. For a phone test, start with no saved accounts, enter an amount, add two accounts, then reopen Receive. Check that the amount survives setup and the business profile collapses. On trusted Wi-Fi, share a request with a second phone, open the link, cancel the order and refresh the link. Check that leaving Wi-Fi stops the service. No money transfer is needed for these checks.
+
+For visual changes test light and dark themes, 320 px width, enlarged text and long UPI IDs. Use the neutral tokens in CSS and Android resources. Keep explicit status labels. The browser suite checks large gallery images, QR reuse and cancellation using a simulated bridge. It cannot verify Android permissions or LAN binding.
+
+
 The native side has `app/src/test/kotlin/com/splitpay/app/util/UpiResponseParserTest.kt`
-(`./gradlew testDebugUnitTest`), which covers Kotlin-side UPI response
-parsing. The gateway under `server/` has a committed suite with no
+(`bash gradlew testDebugUnitTest`), which covers Kotlin-side UPI response
+parsing and the UTF-8 HTTP response length. The gateway under `server/` has a committed suite with no
 dependencies beyond Node 22.13+ — run it from `server/`:
 
 ```bash
@@ -143,10 +148,12 @@ npm run e2e:visual    # screenshots vs scripts/visual-baselines/*.png
 The browser and visual scripts skip when no Chrome/Edge is installed; set
 `CHROME_PATH` to point at one. `npm run e2e:visual -- --update` accepts new
 baselines — review the generated PNGs, do not update them just to make a red
-check green. The committed baselines are rendered by the Ubuntu CI runner (run
-the Gateway workflow with `update_baselines: true` and commit the artifact), so
-a local visual run on Windows or macOS may report differences that are only
-font rendering. There is **no DOM/browser test suite for the app's web layer**
+check green. On Linux install `fonts-dejavu-core`. The visual runner uses
+`server/scripts/visual-fonts.conf` only for its Chromium process and normalizes
+generated order IDs and UTC timestamps in the captured view. Review all four
+screens after a deliberate design change. Run the comparison again without
+`--update`. The Gateway workflow also supports `update_baselines: true` for
+Ubuntu renders. Other operating systems can differ in font rendering. There is **no DOM/browser test suite for the app's web layer**
 beyond these browser checks, but the gateway's suite does load the app's pure
 JS in a Node `vm` to check cross-contract behaviour (`server/test/app-contract.test.js`
 for `upiqr.js` + `gateway.js`, `server/test/app-host.test.js` for `host.js`

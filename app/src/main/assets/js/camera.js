@@ -9,6 +9,8 @@
 
 let _camStream  = null;
 let _camRunning = false;
+let _cameraSession = 0;
+let _scanTimer = null;
 let _torchOn    = false;
 
 /**
@@ -30,6 +32,8 @@ function openCam(intent) {
   if (!navigator.mediaDevices?.getUserMedia) {
     toast('Camera blocked. Use File Upload.', true); return;
   }
+  if (_camRunning) return;
+  const session = ++_cameraSession;
   // Only arm the intent once we know the camera will really open.
   _scanIntent = intent === 'merchant' ? 'merchant' : 'payee';
   setText('cam-hint', _scanIntent === 'merchant'
@@ -45,17 +49,23 @@ function openCam(intent) {
   ];
 
   async function tryNext(idx) {
+    if (session !== _cameraSession) return;
     if (idx >= attempts.length) { toast('Camera access denied', true); closeCam(); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia(attempts[idx]);
+      if (session !== _cameraSession) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       _camStream  = stream;
       _camRunning = true;
       _torchOn    = false;
       const v = document.getElementById('scan-video');
       v.srcObject = stream;
       await v.play().catch(() => {});
+      if (session !== _cameraSession) return;
       _setupTorch();
-      setTimeout(scanFrame, 50);
+      _scanTimer = setTimeout(scanFrame, 50);
     } catch (e) {
       tryNext(idx + 1);
     }
@@ -68,17 +78,17 @@ function openCam(intent) {
 function scanFrame() {
   if (!_camRunning) return;
   const modal = document.getElementById('cam-modal');
-  if (modal.classList.contains('hide')) { setTimeout(scanFrame, 300); return; }
+  if (modal.classList.contains('hide')) { _scanTimer = setTimeout(scanFrame, 300); return; }
 
   const v = document.getElementById('scan-video');
-  if (v.readyState < v.HAVE_ENOUGH_DATA) { setTimeout(scanFrame, 120); return; }
+  if (v.readyState < v.HAVE_ENOUGH_DATA) { _scanTimer = setTimeout(scanFrame, 120); return; }
 
   const c     = document.getElementById('scan-canvas');
   const scale = Math.min(1, 480 / (v.videoWidth || 480));
   const w     = Math.max(1, Math.round((v.videoWidth  || 480) * scale));
   const h     = Math.max(1, Math.round((v.videoHeight || 360) * scale));
-  c.width  = w;
-  c.height = h;
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
 
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(v, 0, 0, w, h);
@@ -88,12 +98,17 @@ function scanFrame() {
     const code = jsQR(data.data, w, h);
     if (code && code.data) { haptic('heavy'); handleScan(code.data); return; }
   }
-  setTimeout(scanFrame, 120);   // ~8 fps — easy on CPU/battery
+  _scanTimer = setTimeout(scanFrame, 120);   // ~8 fps — easy on CPU/battery
 }
 
 // ─── CLOSE CAMERA ─────────────────────────────────────────────────
 
 function closeCam() {
+  ++_cameraSession;
+  clearTimeout(_scanTimer);
+  document.getElementById('scan-video').srcObject = null;
+  const canvas = document.getElementById('scan-canvas');
+  canvas.width = canvas.height = 0;
   _camRunning = false;
   _scanIntent = 'payee';           // closing without a scan must not leave a stale intent
   if (_camStream) {
@@ -135,25 +150,34 @@ function scanUpload(input, intent) {
   const want = intent === 'merchant' ? 'merchant' : 'payee';
   const file = input.files[0];
   input.value = '';                 // lets the same file be picked again later
-  const reader = new FileReader();
-  reader.onload = e => {
-    const img   = new Image();
-    img.onload  = () => {
-      const c   = document.createElement('canvas');
-      c.width   = img.width;
-      c.height  = img.height;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const d   = ctx.getImageData(0, 0, c.width, c.height);
-      if (typeof jsQR !== 'undefined') {
-        const code = jsQR(d.data, d.width, d.height);
-        if (code?.data) { _scanIntent = want; handleScan(code.data); }
-        else toast('No QR found in image', true);
-      }
-    };
-    img.src = e.target.result;
+  // Keep the original file out of the JS heap. A 1600px ceiling bounds
+  // the RGBA canvas to 9.8 MiB even for multi-megapixel camera photos.
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  const canvas = document.createElement('canvas');
+  const failed = () => toast('Could not read this image. Try another photo.', true);
+  img.onerror = () => { URL.revokeObjectURL(url); failed(); };
+  img.onload = () => {
+    let code;
+    try {
+      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, w, h);
+      code = jsQR(ctx.getImageData(0, 0, w, h).data, w, h);
+    } catch (_) {
+      failed();
+      return;
+    } finally {
+      canvas.width = canvas.height = 0;
+      URL.revokeObjectURL(url);
+    }
+    if (!code?.data) { toast('No QR found. Crop closer to the code and try again.', true); return; }
+    _scanIntent = want;
+    handleScan(code.data);
   };
-  reader.readAsDataURL(file);
+  img.src = url;
 }
 
 // ─── QR DATA HANDLER ──────────────────────────────────────────────

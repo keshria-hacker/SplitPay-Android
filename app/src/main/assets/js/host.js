@@ -71,20 +71,20 @@ const LanHost = (() => {
     const s = _parse(bridge.hostStart());
     _status = s;
     if (!s.running) toast(s.error || 'Could not start hosting', true);
-    else toast('Hosting on this phone · ' + s.url.replace(/^http:\/\//, ''));
-    _renderHostCard();
-    if (s.running) _startClaimPolling();
+    else toast('Wi-Fi sharing is on');
+    _renderHostCard(s);
     haptic('medium');
     return s.running;
   }
 
   function stop() {
     const bridge = native();
+    pollOnce();
     if (bridge) bridge.hostStop();
     _status = { running: false, host: '', port: 0, url: '', token: '', error: '' };
     _stopClaimPolling();
     _renderHostCard();
-    toast('Stopped hosting');
+    toast('Wi-Fi sharing is off');
     return true;
   }
 
@@ -132,7 +132,10 @@ const LanHost = (() => {
   function pollOnce() {
     if (_claimBusy) return;
     const bridge = native();
-    if (!bridge || !refresh().running) return;
+    if (!bridge || !refresh().running) {
+      _renderHostCard();
+      return;
+    }
     _claimBusy = true;
     try {
       const events = JSON.parse(bridge.hostEvents() || '[]');
@@ -156,70 +159,52 @@ const LanHost = (() => {
     if (_claimTimer) { clearInterval(_claimTimer); _claimTimer = null; }
   }
 
-  /**
-   * Settings / hosting card. Mirrors the host state so the screen reads
-   * the same whether the host was started from here or from a previous
-   * run.
-   */
-  function _renderHostCard() {
+  function _renderHostCard(s = refresh()) {
+    if (s.running) _startClaimPolling();
+    else _stopClaimPolling();
     if (typeof $ !== 'function') return;
-    const s = refresh();
+    const local = typeof Gateway === 'undefined' || Gateway.isLocalHost();
+    const box = $('host-box');
+    // A running phone server must always have a visible stop control,
+    // including after switching new requests to a gateway.
+    if (box) box.style.display = available() && (local || s.running) ? '' : 'none';
     const msg = $('host-msg');
-    const url = $('host-url');
     const btn = $('host-toggle');
-    const port = $('host-port');
-
-    if (msg) {
-      if (s.running) {
-        msg.textContent = 'Paying in a browser on the same Wi-Fi: ' +
-          s.url.replace(/^http:\/\//, '') + '. Anyone on your network can open an order link.';
-      } else if (s.error) {
-        msg.textContent = s.error;
-      } else if (!available()) {
-        msg.textContent = 'Hosting on this phone needs the SplitPay Android app. In a browser, use “This phone” orders — the QR carries the plan.';
-      } else {
-        msg.textContent = 'Turn this on to let a payer on the same Wi-Fi open an order link in their browser. No laptop, no internet needed.';
-      }
-    }
-    if (url) {
-      url.style.display = s.running ? '' : 'none';
-      if (s.running) url.textContent = s.url;
-    }
-    if (port) port.textContent = s.running ? ('Port ' + s.port) : '';
+    const text = s.running
+      ? (local ? 'On. Open a request to share its link with a customer on this Wi-Fi.'
+               : 'On for previous phone orders. New requests use your gateway.')
+      : s.error || 'Your phone hosts payment links on trusted Wi-Fi. Customers on the same network can use a browser. No computer needed.';
+    if (msg && msg.textContent !== text) msg.textContent = text;
     if (btn) {
-      btn.textContent = s.running ? 'Stop hosting' : 'Start hosting';
+      btn.textContent = s.running ? 'Stop Wi-Fi sharing' : 'Start Wi-Fi sharing';
       btn.classList.toggle('on', s.running);
       btn.setAttribute('aria-pressed', String(s.running));
     }
-    if (typeof toggleVis === 'function') toggleVis('host-url-row', s.running);
   }
 
   function renderHostCard() { _renderHostCard(); }
 
+  function cancelOrder(id) {
+    const bridge = native();
+    if (bridge && typeof bridge.hostCancelOrder === 'function') bridge.hostCancelOrder(id);
+  }
+
   // ─── boot ─────────────────────────────────────────────────────────
 
-  if (native() && isRunning()) _startClaimPolling();
-
-  // Keep the card honest after the app is backgrounded (the OS may kill the
-  // service) or when the user comes back to Settings.
+  // host.js loads after gateway.js, so its initial config render cannot
+  // see LanHost yet. Refresh on resume after a possible service stop.
+  _renderHostCard();
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) _renderHostCard();
+      if (document.hidden) return;
+      _renderHostCard();
+      if (_claimTimer) pollOnce();
     });
-    const _watch = () => {
-      const el = document.getElementById('settings-modal');
-      if (!el || typeof MutationObserver !== 'function') return;
-      new MutationObserver(() => {
-        if (!el.classList.contains('hide')) _renderHostCard();
-      }).observe(el, { attributes: true, attributeFilter: ['class'] });
-    };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _watch);
-    else _watch();
   }
 
   return Object.freeze({
     available, refresh, isRunning, origin, linkFor, start, stop, toggle,
-    shareOrder, pollOnce, renderHostCard,
+    shareOrder, cancelOrder, pollOnce, renderHostCard,
   });
 })();
 
@@ -258,10 +243,4 @@ function copyTextSafe(text, okMsg) {
     toast(ok ? (okMsg || 'Copied') : 'Copy failed', !ok);
     return !!ok;
   } catch (_) { toast('Copy failed', true); return false; }
-}
-
-function hostCopyUrl() {
-  const u = LanHost.origin();
-  if (!u) { toast('Start hosting first', true); return; }
-  copyTextSafe(u, 'Host URL copied');
 }

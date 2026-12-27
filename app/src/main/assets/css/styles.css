@@ -1,10 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   SplitPay UI v4 — Ink & Paper, refined.
-
-   v4 keeps v3's structure and only quiets it: rules drop from 1.5px to a
-   1.5px pen line, the comic-book 4px letterpress offsets become 1–2px
-   paper shadows, radii tighten, and the dot grid fades until it reads as
-   grain rather than pattern. Nothing here changes layout or behaviour.
+   SplitPay UI • Pay and Receive
 
    System:
      Tokens → Reset → Shell → Typography → Layout
@@ -60,30 +55,30 @@
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   1. DESIGN TOKENS — Light (Aged Paper & India Ink)
+   1. DESIGN TOKENS — Light
    ──────────────────────────────────────────────────────────────────────── */
 :root {
   /* ── Surfaces (5-level depth hierarchy) ───────────────────────── */
-  --bg:     #F3F0E7;   /* page — warm parchment */
-  --surf:   #FBF9F3;   /* card face */
-  --surf2:  #EFEBE0;   /* input fill, secondary sections */
-  --surf3:  #E6E1D4;   /* hover / pressed surface */
-  --surf4:  #D9D3C2;   /* deep press, active chip */
-  --glass:  rgba(243,240,231,0.94);
+  --bg:     #F6F6F5;   /* page — backdrop */
+  --surf:   #FFFFFF;   /* card face */
+  --surf2:  #F1F1F0;   /* input fill, secondary sections */
+  --surf3:  #E6E6E5;   /* hover / pressed surface */
+  --surf4:  #DADADA;   /* deep press, active chip */
+  --glass:  rgba(255,255,255,0.94);
 
   /* ── Ink (Typography & Borders) ───────────────────────────────── */
-  --ink:    #17191E;   /* primary — India ink */
-  --ink2:   #3B4455;   /* secondary */
-  --ink3:   #5F6878;   /* tertiary / placeholder */
-  --bdr:    #23262D;   /* border — ink, but a hairline of it */
-  --bdr2:   #CFC9B8;   /* soft divider */
+  --ink:    #151515;   /* primary — charcoal */
+  --ink2:   #363636;   /* secondary */
+  --ink3:   #575757;   /* tertiary / placeholder */
+  --bdr:    #969696;   /* control outline */
+  --bdr2:   #DDDDDD;   /* soft divider */
 
-  /* ── Accent — Forest Green (used sparingly) ───────────────────── */
-  --ok:        #1B5436;
-  --ok-mid:    #256B47;
-  --ok-light:  #3D9465;
-  --ok-bg:     #DFF0E8;
-  --ok-bdr:    #A8D4BC;
+  /* ── Primary actions ───────────────────── */
+  --ok:        #151515;
+  --ok-mid:    #303030;
+  --ok-light:  #454545;
+  --ok-bg:     #EEEEEE;
+  --ok-bdr:    #BFBFBF;
   --ok-contrast: #FFFFFF;
 
   /* ── Aliases used by the About-modal styles further down. These
@@ -94,13 +89,13 @@
      (var(--accent), var(--ink1), var(--ff-head), plus var(--accent-glow)
      and var(--bdr-bg) which merely degraded to their fallback value)
      but were never defined anywhere in the stylesheet, so the About
-     screen's accent-green branding, headings and body font all silently
+     screen's branding, headings and body font all silently
      fell back to unstyled browser defaults. ── */
   --accent:      var(--ok);
-  --accent-rgb:  27,84,54;
-  --accent-glow: rgba(27,84,54,0.18);
+  --accent-rgb:  0,0,0;
+  --accent-glow: rgba(0,0,0,0.18);
   --ink1:        var(--ink);
-  --ff-head:     'Zilla Slab', Georgia, serif;
+  --ff-head:     system-ui, sans-serif;
   --bdr-bg:      var(--surf2);
 
   /* ── Error — Deep Crimson ─────────────────────────────────────── */
@@ -114,11 +109,11 @@
   --warn-bg:   #FFF1D6;
   --warn-bdr:  #E4C080;
 
-  /* ── Shadows (a sheet lifted off the desk, not a sticker) ─────── */
-  --shd:      2px 2px 0 rgba(23,25,30,0.16);
-  --shd-sm:   1px 1px 0 rgba(23,25,30,0.14);
-  --shd-pri:  2px 2px 0 rgba(27,84,54,0.30);
-  --shd-pri-sm: 1px 1px 0 rgba(27,84,54,0.26);
+  /* ── Shadows ─────── */
+  --shd: 0 2px 4px rgba(0,0,0,0.035);
+  --shd-sm: 0 1px 3px rgba(0,0,0,0.08);
+  --shd-pri: 0 2px 4px rgba(0,0,0,0.035);
+  --shd-pri-sm: 0 1px 3px rgba(0,0,0,0.08);
   --shd-none: 0 0 0 transparent;
 
   /* ── Motion tokens ────────────────────────────────────────────── */
@@ -129,16 +124,12 @@
   --t-mid:  240ms;
   --t-slow: 400ms;
 
-  /* ── Geometry (paper edges are barely rounded) ─────────────────── */
-  --r-xs: 2px;
-  --r-sm: 4px;
-  --r:    8px;
-  --r-lg: 11px;
-  --r-xl: 14px;
-
-  /* ── Dot-grid background (faint enough to read as grain) ──────── */
-  --bg-grid: radial-gradient(circle, rgba(120,112,96,0.20) 1px, transparent 1px);
-  --bg-grid-size: 26px 26px;
+  /* ── Geometry ─────────────────── */
+  --r-xs: 8px;
+  --r-sm: 12px;
+  --r:    14px;
+  --r-lg: 18px;
+  --r-xl: 24px;
 }
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -151,10 +142,8 @@
 }
 html { height: 100%; -webkit-text-size-adjust: 100%; }
 body {
-  font-family: 'Zilla Slab', 'Georgia', serif;
+  font-family: var(--ff-head);
   background-color: var(--bg);
-  background-image: var(--bg-grid);
-  background-size: var(--bg-grid-size);
   color: var(--ink);
   height: 100vh; height: 100dvh;
   overflow: hidden;
@@ -206,12 +195,12 @@ body {
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   padding: 10px 18px;
   display: flex; align-items: center; justify-content: space-between;
-  border-bottom: 1.5px solid var(--bdr);
+  padding-inline: max(16px, (100% - 464px) / 2);
 }
 .logo {
   display: flex; align-items: center; gap: 10px;
-  font-weight: 600; font-size: 1.22rem; color: var(--ink);
-  font-style: italic; letter-spacing: -0.005em; line-height: 1;
+  font-size: 1.22rem; color: var(--ink);
+  font-weight: 750; letter-spacing: -0.035em; line-height: 1;
 }
 /* FIX (rebrand): the #ic-logo symbol now carries its own charcoal
    badge artwork (echoing the launcher icon), so the container is a
@@ -223,15 +212,15 @@ body {
   flex-shrink: 0;
 }
 .theme-btn {
-  width: 40px; height: 40px;
-  background: var(--surf2); border: 1.5px solid var(--bdr);
+  width: 44px; height: 44px;
+  background: transparent; border: 0;
   border-radius: var(--r-sm); color: var(--ink);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: transform var(--t-fast) var(--ease-o),
                                box-shadow var(--t-fast) var(--ease-o);
-  box-shadow: var(--shd-sm);
+
 }
-.theme-btn:active { transform: translate(2px,2px); box-shadow: var(--shd-none); }
+.theme-btn:active { background: var(--surf2); box-shadow: var(--shd-none); }
 
 /* ────────────────────────────────────────────────────────────────────────
    5. STEP BAR
@@ -239,8 +228,8 @@ body {
 .stepbar {
   flex: 0 0 auto;
   background: var(--surf);
-  border-bottom: 1.5px solid var(--bdr);
-  padding: 10px 20px;
+  padding-inline: max(16px, (100% - 464px) / 2);
+  padding-block: 12px 14px; border-bottom: 1px solid var(--bdr2);
   display: flex; align-items: center;
 }
 .sd {
@@ -248,11 +237,11 @@ body {
   gap: 5px; flex: 1; position: relative;
 }
 .sd .circ {
-  width: 30px; height: 30px; border-radius: var(--r-sm);
+  width: 30px; height: 30px; border-radius: 50%;
   border: 1.5px solid var(--bdr2);
   background: var(--surf2);
   display: flex; align-items: center; justify-content: center;
-  font-family: 'Space Mono', monospace; font-size: 0.8rem; font-weight: 700;
+  font-size: 0.9rem; font-weight: 700;
   color: var(--ink3);
   transition: background var(--t-mid) var(--spring),
               border-color var(--t-mid) var(--spring),
@@ -261,28 +250,26 @@ body {
               box-shadow var(--t-mid) var(--spring);
 }
 .sd.act .circ {
-  background: var(--ink); border-color: var(--ink); color: var(--bg);
+  background: var(--ok); border-color: var(--ok); color: var(--ok-contrast);
   transform: scale(1.08) translateY(-1px);
-  box-shadow: var(--shd-sm);
+  box-shadow: 0 0 0 4px var(--ok-bg);
   will-change: transform;
 }
 .sd.done .circ {
   background: var(--ok-bg); border-color: var(--ok-bdr); color: var(--ok);
 }
 .sd .slbl {
-  font-size: 0.62rem; font-weight: 700; color: var(--ink3);
-  text-transform: uppercase; letter-spacing: 0.10em;
-  font-family: 'Space Mono', monospace;
+  font-size: 0.84rem; font-weight: 700; color: var(--ink3);
   transition: color var(--t-mid);
 }
 .sd.act  .slbl { color: var(--ink); }
 .sd.done .slbl { color: var(--ok); }
 .sline {
   flex: 1; height: 1.5px; background: var(--bdr2);
-  align-self: flex-start; margin-top: 26px;
+  align-self: flex-start; margin-top: 14px;
   transition: background var(--t-mid), transform var(--t-mid);
 }
-.sline.done { background: var(--ink); }
+.sline.done { background: var(--ok); }
 
 /* ────────────────────────────────────────────────────────────────────────
    6. SCREENS
@@ -316,16 +303,14 @@ body {
   border-radius: var(--r-lg);
   padding: 20px;
   box-shadow: var(--shd);
-  border: 1.5px solid var(--bdr);
+  border: 1px solid var(--bdr2);
   margin-bottom: 16px;
   contain: layout style;
 }
 .ch {
-  font-weight: 700; font-size: 1.1rem; margin-bottom: 18px;
+  font-weight: 700; font-size: 1.21rem; margin-bottom: 18px;
   color: var(--ink); display: flex; align-items: center; gap: 9px;
-  padding-bottom: 12px;
-  border-bottom: 1px dashed var(--bdr2);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -333,20 +318,20 @@ body {
    ──────────────────────────────────────────────────────────────────────── */
 .fld { margin-bottom: 14px; }
 .lbl {
-  display: block; font-size: 0.68rem; font-weight: 700;
+  display: block; font-size: 0.95rem; font-weight: 700;
   color: var(--ink3); margin-bottom: 7px;
-  text-transform: uppercase; letter-spacing: 0.12em;
-  font-family: 'Space Mono', monospace;
 }
 input[type=text],
 input[type=number],
+input[type=password],
+input[type=url],
 input[type=tel] {
   width: 100%; padding: 15px 16px;
-  border: 1.5px solid var(--bdr2);
+  border: 1.5px solid var(--bdr);
   border-radius: var(--r-sm);
   font-size: 1.05rem; font-weight: 700;
-  font-family: 'Space Mono', monospace;
-  color: var(--ink); background: var(--surf2);
+  font-family: inherit; font-variant-numeric: tabular-nums;
+  color: var(--ink); background: var(--surf);
   transition: border-color var(--t-fast), background var(--t-fast),
               box-shadow var(--t-fast), transform var(--t-fast);
   -webkit-appearance: none; appearance: none;
@@ -354,10 +339,9 @@ input[type=tel] {
 }
 input::placeholder { color: var(--ink3); font-weight: 400; }
 input:focus {
-  border-color: var(--bdr);
+  border-color: var(--ok);
   background: var(--surf);
-  box-shadow: var(--shd-sm);
-  transform: translate(-1px,-1px);
+  box-shadow: 0 0 0 3px var(--ok-bg);
 }
 
 /* Shake error */
@@ -430,12 +414,12 @@ input:focus {
 .tabs {
   display: flex; gap: 6px;
   background: var(--surf2); padding: 5px;
-  border-radius: var(--r-sm); border: 1.5px solid var(--bdr); margin-bottom: 18px;
+  border-radius: var(--r-sm); border: 0; margin-bottom: 18px;
 }
 .tab {
   flex: 1; padding: 12px 8px;
   display: flex; align-items: center; justify-content: center; gap: 7px;
-  font-size: 0.9rem; font-weight: 700; cursor: pointer;
+  font-size: 1rem; min-height: 48px; font-weight: 700; cursor: pointer;
   background: transparent; color: var(--ink3);
   border: 2px solid transparent; border-radius: var(--r-xs);
   transition-property: background-color, color, border-color, box-shadow;
@@ -443,11 +427,18 @@ input:focus {
   font-family: inherit;
 }
 .tab.on {
-  background: var(--surf); color: var(--ink);
-  border-color: var(--bdr); box-shadow: var(--shd-sm);
+  background: var(--surf); color: var(--ok);
+  border-color: var(--surf); box-shadow: var(--shd-sm);
 }
 .tab-panel { display: none; }
 .tab-panel.on { display: block; }
+#tp-scan p { font-style: normal !important; }
+#tp-type .fld > div > div { min-width: 0; }
+/* A scan switches to the populated UPI form. Until then the only
+   primary action on this tab is opening the scanner. */
+#sc1:has(#tp-scan.on):has(#iupi:placeholder-shown) .bottom-dock { display: none; }
+.ch > .icn { color: var(--ok); }
+.lbl span { opacity: 1 !important; }
 
 .chips { display: flex; gap: 10px; margin-top: 14px; }
 .chip {
@@ -475,7 +466,8 @@ input:focus {
   flex: 0 0 auto; padding: 12px 18px;
   background: var(--glass);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  border-top: 1.5px solid var(--bdr); z-index: 200;
+  padding-inline: max(16px, (100% - 464px) / 2);
+  border-top: 1px solid var(--bdr2); z-index: 200;
   display: flex; gap: 10px;
 }
 .btn {
@@ -484,8 +476,8 @@ input:focus {
   font-size: 1.05rem; font-weight: 700; font-family: inherit;
   cursor: pointer; border: 1.5px solid var(--bdr);
   background: var(--surf); color: var(--ink);
-  box-shadow: var(--shd); text-decoration: none;
-  white-space: nowrap; letter-spacing: -0.01em;
+  box-shadow: none; text-decoration: none;
+  white-space: normal; text-align: center; min-width: 0; letter-spacing: -0.01em;
   transition: transform var(--t-fast) var(--ease-o),
               box-shadow var(--t-fast) var(--ease-o);
   -webkit-appearance: none; appearance: none;
@@ -497,16 +489,16 @@ input:focus {
 .btn-success { color: var(--ok); border-color: var(--ok-bdr); }
 .runner-actions { display: flex; gap: 10px; margin-top: 14px; }
 
-/* Primary — ink body, green offset shadow */
+/* Primary action */
 .btn-pri {
-  background: var(--surf); color: var(--ink);
-  border-color: var(--bdr); box-shadow: var(--shd);
+  background: var(--ok); color: var(--ok-contrast);
+  border-color: var(--ok);
 }
 .btn-pri:active { transform: translate(1px,1px); box-shadow: var(--shd-none); }
-.btn-pri:hover { background: var(--surf2); }
+.btn-pri:hover { background: var(--ok-mid); }
 
 /* Ghost / secondary */
-.btn-ghost { background: var(--surf); box-shadow: var(--shd-sm); }
+.btn-ghost { background: var(--surf); color: var(--ink2); }
 .btn-ghost:hover { background: var(--surf2); }
 .btn-ghost:active { transform: translate(2px,2px); box-shadow: var(--shd-none); }
 
@@ -514,16 +506,25 @@ input:focus {
 .btn:active { transform: translate(1px,1px); box-shadow: var(--shd-none); }
 
 /* ────────────────────────────────────────────────────────────────────────
-   12. INFO ROW (step 1)
+   12. PAYEE SCANNER
    ──────────────────────────────────────────────────────────────────────── */
-.info-row {
-  display: flex; flex-direction: column; gap: 10px;
-  font-size: 0.88rem; color: var(--ink2); margin-bottom: 20px;
-  padding: 18px; background: var(--surf2);
-  border-radius: var(--r); border: 2px dashed var(--bdr2);
-  font-style: italic;
+.scan-target {
+  display: grid; width: 100%; justify-items: center; gap: 16px;
+  border: none; background: transparent; font: inherit; color: var(--ok); cursor: pointer;
 }
-.info-item { display: flex; align-items: center; gap: 10px; }
+.scan-target > svg {
+  width: 100%; height: clamp(90px, 18vh, 164px); padding: 12px;
+  background: radial-gradient(ellipse at center, var(--ok-bg), transparent 72%);
+}
+.scan-files { display: flex; flex-wrap: wrap; justify-content: space-evenly; margin-top: 8px; }
+.scan-files label {
+  position: relative; display: flex; gap: 6px; align-items: center; min-height: 48px;
+  color: var(--ok); font-weight: 600; cursor: pointer; padding: 0 4px;
+}
+.scan-files input { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; cursor: pointer; }
+.scan-files label:focus-within { outline: 2px solid var(--ok); border-radius: 6px; }
+.pay-tip { display: flex; gap: 10px; color: var(--ink2); line-height: 1.5; padding: 0 8px; }
+.pay-tip svg { flex-shrink: 0; margin-top: 2px; color: var(--ok); }
 
 /* ────────────────────────────────────────────────────────────────────────
    13. SPLIT CONTROLS (step 3)
@@ -537,12 +538,12 @@ input:focus {
 .sc-label  { font-weight: 700; font-size: 1.05rem; }
 .sc-sub    { font-size: 0.78rem; color: var(--ink3); margin-top: 3px; font-style: italic; }
 .sc-btns {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 6px;
   background: var(--surf); padding: 5px; border-radius: var(--r-xs);
   border: 1.5px solid var(--bdr); box-shadow: var(--shd-sm);
 }
 .sc-btn {
-  width: 36px; height: 36px; border-radius: var(--r-xs);
+  width: 44px; height: 44px; border-radius: var(--r-xs);
   border: 2px solid var(--bdr2); background: var(--surf2); color: var(--ink);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; font-size: 1.2rem; font-weight: 700;
@@ -733,7 +734,7 @@ input:focus {
 /* "Open UPI App" — the hero CTA */
 @keyframes ctaPulse {
   0%,100% { box-shadow: var(--shd-pri); }
-  50%      { box-shadow: 4px 4px 0 var(--ok), 0 0 0 8px rgba(27,84,54,0.12); }
+  50%      { box-shadow: 4px 4px 0 var(--ok), 0 0 0 8px rgba(0,0,0,0.12); }
 }
 .openbtn {
   display: flex; align-items: center; justify-content: center; gap: 10px;
@@ -875,8 +876,6 @@ input:focus {
 @keyframes sheetUp { from { transform:translateY(100%) } to { transform:none } }
 .msheet {
   background: var(--bg);
-  background-image: var(--bg-grid);
-  background-size: var(--bg-grid-size);
   border-radius: var(--r-xl) var(--r-xl) 0 0;
   width: 100%; max-width: 500px; margin: 0 auto;
   padding: 24px 22px 44px;
@@ -911,7 +910,11 @@ input:focus {
   .logo { gap: 6px; font-size: 1.08rem; min-width: 0; }
   .logo-ic { width: 30px; height: 30px; }
   .logo-ic .icn { width: 30px !important; height: 30px !important; }
-  .theme-btn { width: 36px; height: 36px; }
+  .theme-btn { width: 42px; height: 44px; }
+  .wrap { padding: 14px 12px 24px; }
+  .card:not(.m-details) { padding: 16px 14px; }
+  .tab { gap: 5px; padding-inline: 4px; }
+  .btn { padding-inline: 10px; }
   .theme-btn .icn { width: 16px; height: 16px; }
   .msheet { padding-left: 16px; padding-right: 16px; }
   .qr-sheet #qr-box { padding: 12px; }
@@ -929,7 +932,9 @@ input:focus {
 }
 
 @media (max-height: 640px) {
-  .screen.active > .wrap { padding-bottom: 104px; }
+  .topbar, .bottom-dock { padding-block: 4px; }
+  .stepbar { padding-block: 6px; }
+  .screen.active > .wrap { padding-block: 12px; }
   .msheet { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
   .qr-sheet #qr-box { margin-bottom: 10px; }
   .ssub { margin-bottom: 16px; }
@@ -1150,28 +1155,28 @@ input:focus {
    `prefers-color-scheme: dark` below — CSS has no way to alias a block, so
    the two must be kept in sync by hand. */
 :root[data-theme="dark"] {
-  --bg:     #14161A;
-  --surf:   #1C1F25;
-  --surf2:  #23272E;
-  --surf3:  #2B3038;
-  --surf4:  #343A44;
-  --glass:  rgba(20,22,26,0.94);
+  --bg:     #101010;
+  --surf:   #1C1C1C;
+  --surf2:  #262626;
+  --surf3:  #303030;
+  --surf4:  #393939;
+  --glass:  rgba(16,16,16,0.94);
 
-  --ink:    #E6E1D6;
-  --ink2:   #A9B3C0;
-  --ink3:   #8D98A3;
-  --bdr:    #C9C3B6;
-  --bdr2:   #333A44;
+  --ink:    #FAFAFA;
+  --ink2:   #DADADA;
+  --ink3:   #B9B9B9;
+  --bdr:    #7D7D7D;
+  --bdr2:   #404040;
 
-  --ok:         #6ABEAB;
-  --ok-mid:     #4FA090;
-  --ok-light:   #3D8E7E;
-  --ok-bg:      #132420;
-  --ok-bdr:     #254A43;
-  --ok-contrast: #10221C;
+  --ok:         #F5F5F5;
+  --ok-mid:     #DADADA;
+  --ok-light:   #CCCCCC;
+  --ok-bg:      #323232;
+  --ok-bdr:     #606060;
+  --ok-contrast: #151515;
 
-  --accent-rgb:  106,190,171;
-  --accent-glow: rgba(106,190,171,0.22);
+  --accent-rgb:  245,245,245;
+  --accent-glow: rgba(245,245,245,0.22);
 
   --err:        #D07070;
   --err-light:  #B85555;
@@ -1182,40 +1187,39 @@ input:focus {
   --warn-bg:    #231B00;
   --warn-bdr:   #4A3800;
 
-  --shd:      2px 2px 0 rgba(0,0,0,0.45);
-  --shd-sm:   1px 1px 0 rgba(0,0,0,0.40);
-  --shd-pri:  2px 2px 0 rgba(106,190,171,0.35);
-  --shd-pri-sm: 1px 1px 0 rgba(106,190,171,0.30);
+  --shd: 0 2px 4px rgba(0,0,0,0.035);
+  --shd-sm: 0 1px 3px rgba(0,0,0,0.08);
+  --shd-pri: 0 4px 16px rgba(245,245,245,0.08);
+  --shd-pri-sm: 0 1px 3px rgba(245,245,245,0.08);
 
-  --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
 }
 
 /* System dark (no explicit data-theme): the same tokens as the block above.
    Keep the two in sync. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg:     #14161A;
-    --surf:   #1C1F25;
-    --surf2:  #23272E;
-    --surf3:  #2B3038;
-    --surf4:  #343A44;
-    --glass:  rgba(20,22,26,0.94);
+    --bg:     #101010;
+    --surf:   #1C1C1C;
+    --surf2:  #262626;
+    --surf3:  #303030;
+    --surf4:  #393939;
+    --glass:  rgba(16,16,16,0.94);
 
-    --ink:    #E6E1D6;
-    --ink2:   #A9B3C0;
-    --ink3:   #8D98A3;
-    --bdr:    #C9C3B6;
-    --bdr2:   #333A44;
+    --ink:    #FAFAFA;
+    --ink2:   #DADADA;
+    --ink3:   #B9B9B9;
+    --bdr:    #7D7D7D;
+    --bdr2:   #404040;
 
-    --ok:         #6ABEAB;
-    --ok-mid:     #4FA090;
-    --ok-light:   #3D8E7E;
-    --ok-bg:      #132420;
-    --ok-bdr:     #254A43;
-    --ok-contrast: #10221C;
+    --ok:         #F5F5F5;
+    --ok-mid:     #DADADA;
+    --ok-light:   #CCCCCC;
+    --ok-bg:      #323232;
+    --ok-bdr:     #606060;
+    --ok-contrast: #151515;
 
-    --accent-rgb:  106,190,171;
-    --accent-glow: rgba(106,190,171,0.22);
+    --accent-rgb:  245,245,245;
+    --accent-glow: rgba(245,245,245,0.22);
 
     --err:        #D07070;
     --err-light:  #B85555;
@@ -1226,12 +1230,11 @@ input:focus {
     --warn-bg:    #231B00;
     --warn-bdr:   #4A3800;
 
-    --shd:      2px 2px 0 rgba(0,0,0,0.45);
-    --shd-sm:   1px 1px 0 rgba(0,0,0,0.40);
-    --shd-pri:  2px 2px 0 rgba(106,190,171,0.35);
-    --shd-pri-sm: 1px 1px 0 rgba(106,190,171,0.30);
+    --shd: 0 2px 4px rgba(0,0,0,0.035);
+    --shd-sm: 0 1px 3px rgba(0,0,0,0.08);
+    --shd-pri: 0 4px 16px rgba(245,245,245,0.08);
+    --shd-pri-sm: 0 1px 3px rgba(245,245,245,0.08);
 
-    --bg-grid: radial-gradient(circle, rgba(230,225,214,0.07) 1px, transparent 1px);
   }
 }
 
@@ -1240,21 +1243,21 @@ input:focus {
    ──────────────────────────────────────────────────────────────────────── */
 .modebar {
   flex: 0 0 auto; display: flex; gap: 8px;
-  padding: 8px 18px; background: var(--surf);
-  border-bottom: 1.5px solid var(--bdr);
+  padding: 0 16px 8px; background: var(--surf);
+  padding-inline: max(16px, (100% - 464px) / 2);
 }
 .mb {
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 9px 8px; font-family: inherit; font-size: 0.9rem; font-weight: 700;
+  padding: 9px 8px; font-family: inherit; min-height: 48px; font-size: 1.05rem; font-weight: 700;
   color: var(--ink3); background: var(--surf2);
-  border: 2px solid var(--bdr2); border-radius: var(--r-xs); cursor: pointer;
+  border: 0; border-radius: var(--r-sm); cursor: pointer;
   transition: background-color var(--t-fast) var(--ease-o),
               color var(--t-fast) var(--ease-o),
               border-color var(--t-fast) var(--ease-o),
               box-shadow var(--t-fast) var(--ease-o);
 }
 .mb.on {
-  background: var(--ink); color: var(--bg); border-color: var(--ink);
+  background: var(--ink); color: var(--bg);
   box-shadow: var(--shd-pri-sm);
 }
 body.mode-receive .stepbar { display: none; }
@@ -1264,9 +1267,9 @@ body.mode-receive .stepbar { display: none; }
    ──────────────────────────────────────────────────────────────────────── */
 .ch-tag {
   margin-left: auto; flex-shrink: 0;
-  font-family: 'Space Mono', monospace; font-size: 0.78rem; font-weight: 700;
+  font-size: 0.83rem; font-weight: 700;
   padding: 4px 10px; border-radius: 20px;
-  background: var(--surf2); border: 2px solid var(--bdr2); color: var(--ink2);
+  background: var(--surf2); border: 0; color: var(--ink2);
 }
 .btn:disabled, .btn.dis { opacity: 0.4; pointer-events: none; }
 input:disabled { opacity: 0.55; }
@@ -1354,19 +1357,34 @@ input:disabled { opacity: 0.55; }
 }
 .m-scanrow > .btn {
   flex: 1 1 0; width: auto; min-width: 0;
-  overflow-wrap: anywhere;
+  padding-inline: 6px;
 }
 
-.m-pips { display: flex; gap: 5px; margin-bottom: 14px;   .m-scanrow { gap: 8px; }
-  .m-scanrow > .btn { padding-left: 8px; padding-right: 8px; font-size: .82rem; }
-  .m-scanrow > .btn .icn { flex-shrink: 0; }
+#merchant-profile { padding: 0; }
+#merchant-profile summary {
+  display: flex; align-items: center; gap: 12px; list-style: none;
+  cursor: pointer; padding: 16px; color: var(--ink);
 }
-.m-pips i {
-  flex: 1; height: 8px; border-radius: 2px;
-  background: var(--surf2); border: 1.5px solid var(--bdr2);
-  transition: background var(--t-mid), border-color var(--t-mid);
+#merchant-profile summary::-webkit-details-marker { display: none; }
+#merchant-profile summary > svg { flex: none; color: var(--ok); }
+#merchant-profile summary span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#merchant-profile small { display: block; font-size: .94rem; margin-top: 4px; color: var(--ink3); }
+.profile-edit { color: var(--ok); font-weight: 700; }
+#merchant-profile[open] .profile-edit { display: none; }
+.profile-group { border-top: 1px solid var(--bdr2); padding: 16px; }
+.profile-group .ch { font-size: 1.06rem; margin-bottom: 12px; }
+.profile-group .ch > svg { display: none !important; }
+#profile-done { margin: 0 16px 16px; width: calc(100% - 32px); }
+#gw-order-card .ch, .profile-group .ch { flex-wrap: wrap; }
+#gw-amt { padding-right: 20px; }
+#scm1 .bottom-dock .btn { flex: 1; width: auto; padding-inline: 8px !important; }
+#scm1 .bottom-dock #business-qr { flex: 2; }
+#gw-card > :not(summary) { margin-inline: 16px; }
+#gw-card[open] { padding-bottom: 16px; }
+@media (max-width: 380px) {
+  .bigamt input { font-size: 2rem; padding-left: 40px; }
+  .bigamt .pfx { left: 12px; font-size: 1.4rem; }
 }
-.m-pips i.on { background: var(--ok); border-color: var(--ok); }
 
 .m-list { display: flex; flex-direction: column; gap: 8px; }
 .m-empty {
@@ -1416,10 +1434,9 @@ input:disabled { opacity: 0.55; }
 .slot-row { align-items: flex-start; flex-wrap: wrap; row-gap: 8px; }
 /* Own line: on a phone the buttons would otherwise squeeze the UPI ID
    into a one-character column. */
-.slot-actions { display: flex; gap: 6px; flex-basis: 100%; justify-content: flex-end; }
+.slot-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; justify-content: flex-end; }
 .slot-btn {
-  padding: 8px 10px; font-size: 0.64rem; letter-spacing: 0.04em;
-  font-family: 'Space Mono', monospace; text-transform: uppercase; white-space: nowrap;
+  padding: 8px 12px; font-size: .94rem; min-height: 44px; font-family: inherit;
 }
 .slot-clock { font-variant-numeric: tabular-nums; }
 .slot-clock.due { color: var(--err); }
@@ -1430,48 +1447,18 @@ input:disabled { opacity: 0.55; }
 }
 
 /* ─── Host on this phone (LAN) ────────────────────────────────── */
-.host-box {
-  margin-top: 14px; padding-top: 12px;
-  border-top: 1px dashed var(--bdr2);
-}
-.host-box .host-title {
-  font-size: 0.68rem; font-weight: 700; color: var(--ink3);
-  text-transform: uppercase; letter-spacing: 0.12em;
-  font-family: 'Space Mono', monospace; margin-bottom: 6px;
-}
-.host-box .host-msg { margin: 0 0 10px; font-size: 0.82rem; line-height: 1.5; color: var(--ink3); font-style: normal; }
-.host-url-row {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  margin-bottom: 10px; padding: 8px 10px;
-  border: 1.5px solid var(--bdr2); border-radius: var(--r-sm);
-  background: var(--surf2);
-}
-.host-url-row code {
-  flex: 1 1 180px; min-width: 0; word-break: break-all;
-  font-family: 'Space Mono', monospace; font-size: 0.82rem; color: var(--ink);
-}
-.host-url-row .host-port {
-  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--ink3);
-}
+#gw-card[open] { padding: 0 16px 16px; }
+#gw-card[open] > summary { margin: 0 -16px; }
+#gw-card > .m-hint { margin-bottom: 12px; }
+.gw-host { flex: 1 1 auto; }
+.host-box .host-title { margin-bottom: 8px; }
+.host-box .host-msg { margin: 0 0 14px; }
 #host-toggle.on {
-  background: var(--ok); color: var(--ok-contrast); border-color: var(--ok);
+  background: var(--surf); color: var(--err); border-color: var(--err-bdr);
 }
-/* `p.` outranks the later .m-hint rule, which would otherwise italicise and
-   recolour this block (the element carries both classes). */
-p.gq-host-link {
-  margin-top: 10px; padding: 10px 12px;
-  border: 1.5px solid var(--accent); border-radius: var(--r-sm);
-  background: var(--accent-faint, rgba(0,0,0,.04));
-  font-size: 0.82rem; line-height: 1.5; font-style: normal; color: var(--ink2);
-}
-.gq-host-link a {
-  display: block; margin-top: 4px; color: var(--accent);
-  font-family: 'Space Mono', monospace; font-size: 0.82rem;
-  word-break: break-all; text-decoration: underline;
-}
+.gq-host-link .btn, #gq-host-start { margin-top: 12px; }
 
-.m-hint { margin-top: 14px; font-size: 0.82rem; font-style: italic; line-height: 1.5; color: var(--ink3); }
+.m-hint { margin-top: 14px; font-size: 0.95rem; line-height: 1.5; color: var(--ink3); }
 .m-hint.warn { margin-top: 8px; color: var(--warn); font-style: normal; }
 .m-hint b { color: var(--ink2); }
 
@@ -1482,13 +1469,12 @@ p.gq-host-link {
 }
 .m-strip { display: flex; gap: 8px; }
 .m-stat {
-  flex: 1; min-width: 0; padding: 10px 8px; text-align: center;
-  border: 2px solid var(--bdr2); border-radius: var(--r-sm); background: var(--surf2);
+  flex: 1; min-width: 0; padding: 12px 2px; overflow-wrap: anywhere; text-align: center;
+  border: 0; border-radius: var(--r-sm); background: var(--surf2);
 }
-.m-stat-v { font-family: 'Space Mono', monospace; font-size: 0.95rem; font-weight: 700; }
+.m-stat-v { font-variant-numeric: tabular-nums; font-size: 1.1rem; font-weight: 700; }
 .m-stat-l {
-  margin-top: 3px; font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--ink3);
+  margin-top: 3px; font-size: 0.8rem; font-weight: 600; color: var(--ink3);
 }
 .ord-row {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px;
@@ -1541,8 +1527,6 @@ p.gq-host-link {
   /* Same ink & paper theme as the rest of the app — unlike .cam-* (camera
      is intentionally always-dark), this should track light/dark mode. */
   background: var(--bg);
-  background-image: var(--bg-grid);
-  background-size: var(--bg-grid-size);
   color: var(--ink);
 }
 .dash-topbar {
@@ -1760,7 +1744,8 @@ summary:focus-visible,
 
 /* Higher-contrast borders/text for users who ask for more contrast. */
 @media (prefers-contrast: more) {
-  :root {
+  :root, :root[data-theme], :root:not([data-theme]) {
+    --bdr: var(--ink);
     --bdr2: var(--bdr);
     --ink3: var(--ink2);
   }
@@ -2099,15 +2084,7 @@ details[open] .faq-q { color: var(--accent); }
   --ink1: var(--ink);
   --chip-bg: rgba(0,0,0,.07);
   --accent-faint: rgba(0,0,0,.05);
-  /* FIX: this used to also redeclare `--accent-rgb: 0,0,0;` here. Because
-     this is a second `:root { }` rule later in the file, it has the same
-     specificity as (and comes after) the real --accent-rgb definition up
-     in "1. DESIGN TOKENS", so it silently won the cascade and stomped the
-     real forest-green value back down to black on every page load. Removed
-     — --accent-rgb is defined once, in section 1, alongside --accent.
-     The same mistake was here for --warn/--warn-bg/--warn-bdr (different
-     colours from section 1); removed for the same reason — they are
-     defined once in section 1 (light) and section 25 (dark). */
+
 }
 
 /* FIX: removed a duplicate, invalid `:root[data-theme="dark"], @media (...) {…}`
@@ -2160,3 +2137,19 @@ details[open] .faq-q { color: var(--accent); }
 }
 .resume-banner .rb-actions { display: flex; gap: 8px; }
 
+
+/* Keep amounts and full account IDs readable beside the report action. */
+#gq-total { font-weight: 750; font-size: 2.1rem; font-variant-numeric: tabular-nums; margin-top: 4px; }
+#gq-sub, #gq-note { font: inherit; letter-spacing: normal; text-transform: none; overflow-wrap: anywhere; }
+#gq-note { margin-top: 12px; }
+#gq-cancel { color: var(--err); }
+#gq-parts .macct { flex-wrap: wrap; align-items: flex-start; padding: 14px; }
+#gq-parts .macct-upi { font: inherit; overflow-wrap: anywhere; word-break: normal; }
+#gq-parts strong { display: block; font-size: 1.18rem; margin-bottom: 3px; }
+#gq-parts .macct-tag, #m-list .macct-tag {
+  font: inherit; font-size: .9rem; text-transform: none; letter-spacing: normal; overflow-wrap: anywhere;
+}
+
+#m-list .macct-btn { width: 44px; height: 44px; }
+#scm3 .ch { flex-wrap: wrap; }
+.scan-files input::file-selector-button { display: none; }

@@ -207,13 +207,18 @@ financial record: back it up with `npm run backup` and protect the copies.
 ## Host on this phone (LAN)
 
 **Host on this phone** is opt-in and off by default. When a merchant turns it
-on (Receive → Order hosting), the app runs a small HTTP server
+on (Receive → Start Wi-Fi sharing), the app runs a small HTTP server
 (`host/LanHost.kt`, port 8787) kept alive by a foreground service, and shares
 local orders at `http://<phone-ip>:8787/o/<token>` with payers on the same
-Wi-Fi. Its properties:
+Wi-Fi. Use a trusted private network. Stop sharing when finished. A network
+or address loss stops the listener. Stopping sharing suspends access, while
+cancelling an order removes its payment actions. Anyone who retained an offline
+QR can still read its contents. See [Architecture](ARCHITECTURE.md).
+
+The host has the following properties:
 
 - **LAN only, plain HTTP, by design.** The server binds the Wi-Fi address the
-  phone is on and is not reachable from the internet. The link is `http://`,
+  phone is on. Never forward port 8787 or expose it through a tunnel. The link is `http://`,
   so anyone on the same network who learns the token can open it — treat the
   link itself as the credential. The foreground-service notification says
   hosting is on while it runs.

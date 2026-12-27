@@ -1,5 +1,11 @@
 # Self-hosting SplitPay on a PC or a phone
 
+## Use only the Android app
+
+Open **Receive**, add your UPI IDs and create an order QR. Customers with SplitPay scan the QR. For a browser link on the same trusted Wi-Fi, tap **Start Wi-Fi sharing** and **Share payment link** on the order. Stop sharing from Receive. This path requires neither Termux nor a laptop.
+
+## Optional shared gateway
+
 The full gateway is one Node.js process and one SQLite file. It has **no npm
 dependencies**, no database daemon, and no build step. You can run it on a
 laptop, a desktop, a small VPS, a Raspberry Pi, or an Android phone with
@@ -14,7 +20,7 @@ in more detail, see [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 | Host | Best for | Needs | Payer links |
 |---|---|---|---|
-| **Android app → Receive → Order hosting → Host on this phone** | one phone only, no setup | nothing extra | `http://<phone-ip>:8787/o/<token>` on the same Wi-Fi |
+| **Android app → Receive → Start Wi-Fi sharing** | one phone only, no setup | nothing extra | `http://<phone-ip>:8787/o/<token>` on the same Wi-Fi |
 | **Full gateway on a PC or laptop** | a shop counter, a home server, a VPS | Node.js **22.13+** or Docker | `http://<lan-ip>:8080/o/<token>` locally; HTTPS with a proxy/tunnel |
 | **Full gateway on an Android phone (Termux)** | no computer at all | Termux, Node.js **22.13+** | same phone `http://127.0.0.1:8080`; other devices on the same Wi-Fi `http://<phone-ip>:8080` |
 
@@ -154,7 +160,7 @@ if you do not need the full gateway or Node.js.
    whole group bill, then commits only the matches you confirm.
 6. **Reports** shows an IST date-ranged daily close, unreconciled parts, and a
    part-level CSV for the accountant.
-7. In the Android app: **Receive → Order hosting → Self-hosted gateway**,
+7. In the Android app: **Receive → Order storage → Self-hosted gateway**,
    paste the `https://` gateway URL, merchant ID and API key, then **Save
    connection** and **Test**. The app refuses a plain `http://` URL.
 

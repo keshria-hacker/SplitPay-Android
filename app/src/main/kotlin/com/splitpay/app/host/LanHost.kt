@@ -11,7 +11,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -42,16 +42,23 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
 
     @Volatile private var boundHost: String = ""
 
+    @Volatile var wifi: LocalNetwork.Wifi? = null
+        private set
+    private var clientSocket: Socket? = null
+
     fun isRunning(): Boolean = running.get()
 
     /** Start listening. Idempotent; returns false when no address is bindable. */
-    fun start(): Boolean {
+    @Synchronized fun start(): Boolean {
         if (running.get()) return true
-        val host = LocalNetwork.wifiAddress() ?: return false
+        val lan = LocalNetwork.wifi(context) ?: return false
         return try {
-            val socket = ServerSocket(port)
+            val socket = ServerSocket()
             server = socket
-            boundHost = host
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress(lan.address, port))
+            wifi = lan
+            boundHost = lan.address.hostAddress!!
             running.set(true)
             thread = Thread({ acceptLoop(socket) }, "splitpay-lan-host").apply {
                 isDaemon = true
@@ -59,14 +66,16 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
             }
             true
         } catch (e: Exception) {
-            running.set(false)
-            server = null
+            stop()
             false
         }
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
         running.set(false)
+        wifi = null
+        try { clientSocket?.close() } catch (_: Exception) {}
+        clientSocket = null
         try { server?.close() } catch (_: Exception) {}
         server = null
         thread?.interrupt()
@@ -160,6 +169,13 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
     private fun acceptLoop(socket: ServerSocket) {
         while (running.get()) {
             val client = try { socket.accept() } catch (_: Exception) { break }
+            synchronized(this) {
+                if (server !== socket) {
+                    client.close()
+                    return
+                }
+                clientSocket = client
+            }
             try { handle(client) } catch (_: Exception) { /* one bad request never stops the host */ }
             finally { try { client.close() } catch (_: Exception) {} }
         }
@@ -204,38 +220,38 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         val out = client.getOutputStream()
         when {
             path == "/o/static/receipt.css" && (method == "GET" || method == "HEAD") ->
-                send(out, 200, "text/css; charset=utf-8", PAGE_CSS)
+                sendResponse(out, 200, "text/css; charset=utf-8", PAGE_CSS)
             (method == "GET" || method == "HEAD") -> handleGet(out, path, query)
             (method == "POST" && path.startsWith("/o/") && path.endsWith("/claim")) ->
                 handlePost(out, path, body, origin, fetchSite)
-            else -> send(out, 405, "text/plain; charset=utf-8", "Method not allowed")
+            else -> sendResponse(out, 405, "text/plain; charset=utf-8", "Method not allowed")
         }
     }
 
     private fun handleGet(out: OutputStream, path: String, query: String) {
         val token = path.removePrefix("/o/")
         if (path == "/o/" || token.contains("/") || token.contains("#")) {
-            return send(out, 404, "text/html; charset=utf-8", errorPage("Link not found",
+            return sendResponse(out, 404, "text/html; charset=utf-8", errorPage("Link not found",
                 "This payment link is not valid. Ask the merchant for a fresh one."))
         }
         val order = findByToken(token)
         if (order == null) {
-            return send(out, 404, "text/html; charset=utf-8", errorPage("Link not found",
+            return sendResponse(out, 404, "text/html; charset=utf-8", errorPage("Link not found",
                 "This payment link is not valid. Ask the merchant for a fresh one."))
         }
-        send(out, 200, "text/html; charset=utf-8", pageFor(order, query))
+        sendResponse(out, 200, "text/html; charset=utf-8", pageFor(order, query))
     }
 
     private fun handlePost(out: OutputStream, path: String, body: String, origin: String, fetchSite: String) {
-        if (path == "/o/static/receipt.css") return send(out, 405, "text/plain; charset=utf-8", "Method not allowed")
+        if (path == "/o/static/receipt.css") return sendResponse(out, 405, "text/plain; charset=utf-8", "Method not allowed")
         if (!path.endsWith("/claim")) {
-            return send(out, 404, "text/plain; charset=utf-8", "Not found")
+            return sendResponse(out, 404, "text/plain; charset=utf-8", "Not found")
         }
         if (isCrossSite(origin, fetchSite)) {
-            return send(out, 403, "text/html; charset=utf-8", errorPage("Blocked", "Reports must be sent from this page."))
+            return sendResponse(out, 403, "text/html; charset=utf-8", errorPage("Blocked", "Reports must be sent from this page."))
         }
         val token = path.removePrefix("/o/").substringBefore("/")
-        val order = findByToken(token) ?: return send(out, 404, "text/html; charset=utf-8",
+        val order = findByToken(token) ?: return sendResponse(out, 404, "text/html; charset=utf-8",
             errorPage("Link not found", "This payment link is not valid."))
         if (order.optBoolean("cancelled", false)) {
             return redirect(out, "/o/$token?err=ORDER_CANCELLED")
@@ -274,7 +290,7 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         // claimPart, so the merchant is not re-alerted for the same claim.
         if (!changed) return redirect(out, "/o/$token?claimed=1")
         order.put("parts", parts)
-        saveOrderInPlace(order)
+        if (!saveOrderInPlace(order)) return redirect(out, "/o/$token?err=ORDER_CANCELLED")
         pushEvent(JSONObject().apply {
             put("type", "claim"); put("orderId", order.optString("id"));
             put("partNo", partNo); put("utr", utr); put("amountPaise", order.optLong("amountPaise"))
@@ -282,17 +298,22 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         return redirect(out, "/o/$token?claimed=1")
     }
 
-    private fun saveOrderInPlace(order: JSONObject) {
-        synchronized(orderLock) {
-            val all = orders()
-            all.put(order.optString("id"), order)
-            saveOrders(all)
+    // Never let an in-flight claim undo a cancellation or resurrect an evicted link.
+    private fun saveOrderInPlace(order: JSONObject): Boolean = synchronized(orderLock) {
+        val all = orders()
+        val id = order.optString("id")
+        val current = all.optJSONObject(id) ?: return@synchronized false
+        if (current.optBoolean("cancelled") || current.optString("token") != order.optString("token")) {
+            return@synchronized false
         }
+        all.put(id, order)
+        saveOrders(all)
+        true
     }
 
     private fun isCrossSite(origin: String, fetchSite: String): Boolean {
         if (origin.isNotEmpty()) {
-            return !origin.startsWith("http://$boundHost:$port") && !origin.startsWith("http://localhost:$port")
+            return origin != this.origin()
         }
         return fetchSite == "cross-site"
     }
@@ -341,14 +362,15 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
 $cancelledBanner
 $flash
 <section class="progress">
-  <progress value="$observed" max="${parts.length()}">$observed of ${parts.length()} parts reported</progress>
+  <p>$observed of ${parts.length()} parts reported · $reconciled verified</p>
+  <progress aria-label="Parts reported" value="$observed" max="${parts.length()}">$observed of ${parts.length()} parts reported</progress>
 </section>
-<h2>Parts</h2>
+$payBlock
+<h2>Payment details</h2>
 <table class="parts">
   <thead><tr><th>Part</th><th>Amount</th><th>Paid to</th><th>Status</th><th>UTR</th></tr></thead>
   <tbody>$rows</tbody>
 </table>
-$payBlock
 $claimBlock
 <p class="fine">This page never asks for your UPI PIN, card, or bank login, and SplitPay cannot see your account.</p>
 """)
@@ -378,7 +400,7 @@ $claimBlock
         val items = StringBuilder()
         for (i in 0 until parts.length()) {
             val p = parts.optJSONObject(i) ?: continue
-            if (p.optString("status") == "RECONCILED") continue
+            if (p.optString("status") in setOf("OBSERVED", "RECONCILED")) continue
             val uri = buildUpiUri(
                 order.optString("merchantName"), p.optString("accountVpa"),
                 p.optLong("amountPaise"), order.optString("note"), p.optInt("partNo"), parts.length()
@@ -390,7 +412,7 @@ $claimBlock
                 .append(money(p.optLong("amountPaise"))).append("</a></li>")
         }
         if (items.isEmpty()) return ""
-        return "<h2>Pay</h2><ul class=\"pay\">" + items + "</ul>"
+        return "<h2>Pay one part at a time</h2><p>Check the name and amount in your UPI app. After paying, return here to report the part. Check your bank history before retrying.</p><ul class=\"pay\">" + items + "</ul>"
     }
 
     private fun claimBlock(order: JSONObject): String {
@@ -414,7 +436,7 @@ $claimBlock
     <select name="partNo" required>$options</select>
   </label>
   <label>UTR from your UPI app <span class="hint">12 digits, optional but it helps a lot</span>
-    <input name="utr" inputmode="numeric" autocomplete="off" maxlength="12" pattern="\\d{12}" placeholder="402312345678">
+    <input name="utr" inputmode="numeric" autocomplete="off" maxlength="12" pattern="[0-9]{12}" placeholder="402312345678">
   </label>
   <button type="submit">I have paid this part</button>
   <p class="hint">This tells the merchant you paid. It does not settle the part by itself —
@@ -455,30 +477,10 @@ $body
 
     // ─── small helpers ───────────────────────────────────────────────
 
-    private fun send(out: OutputStream, status: Int, contentType: String, body: String) {
-        val head = "HTTP/1.1 $status ${reason(status)}\r\n" +
-            "Content-Type: $contentType\r\n" +
-            "Content-Length: ${bytes.size}\r\n" +
-            "Cache-Control: no-store\r\n" +
-            "X-Content-Type-Options: nosniff\r\n" +
-            "X-Frame-Options: DENY\r\n" +
-            "Referrer-Policy: no-referrer\r\n" +
-            "X-Robots-Tag: noindex, nofollow\r\n" +
-            "Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n" +
-            "Connection: close\r\n\r\n"
-        out.write(head.toByteArray(Charsets.US_ASCII))
-        out.write(bytes)
-        out.flush()
-    }
-
     private fun redirect(out: OutputStream, location: String) {
         val head = "HTTP/1.1 303 See Other\r\nLocation: $location\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.US_ASCII))
         out.flush()
-    }
-
-    private fun reason(status: Int): String = when (status) {
-        200 -> "OK"; 303 -> "See Other"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; else -> "Error"
     }
 
     private fun readLine(input: BufferedInputStream): String? {
@@ -536,13 +538,15 @@ $body
         private const val MAX_FORM_BYTES = 8 * 1024
         private const val MAX_LINE = 8 * 1024
 
-        private const val PAGE_CSS = """/* SplitPay LAN payer page — same sheet as the laptop gateway's /o page. */
-:root{--ink:#17191e;--muted:#5f6878;--line:#cfc9b8;--paper:#fbf9f3;--wash:#efebe0;--accent:#1b5436;--accent-ink:#fbf9f3;--ok-bg:#e3efe6;--ok-ink:#14532d;--warn-bg:#fbf1de;--warn-ink:#7a4500;--wait-bg:#efebe0;--wait-ink:#3b4455;--radius:8px}
-@media (prefers-color-scheme:dark){:root{--ink:#e6e1d6;--muted:#8d98a3;--line:#333a44;--paper:#14161a;--wash:#1c1f25;--accent:#6abeab;--accent-ink:#08150f;--ok-bg:#132420;--ok-ink:#9be6b9;--warn-bg:#231b00;--warn-ink:#f3c486;--wait-bg:#23272e;--wait-ink:#c6ccd6}}
+        private const val PAGE_CSS = """/* SplitPay Wi-Fi order page */
+:root{--ink:#151515;--muted:#575757;--line:#DDDDDD;--paper:#ffffff;--wash:#F6F6F5;--accent:#151515;--accent-ink:#ffffff;--ok-bg:#EEEEEE;--ok-ink:#151515;--warn-bg:#fbf1de;--warn-ink:#7a4500;--wait-bg:#F6F6F5;--wait-ink:#3b4455;--radius:16px}
+@media (prefers-color-scheme:dark){:root{--ink:#FAFAFA;--muted:#B9B9B9;--line:#404040;--paper:#101010;--wash:#1C1C1C;--accent:#F5F5F5;--accent-ink:#101010;--ok-bg:#323232;--ok-ink:#FAFAFA;--warn-bg:#231b00;--warn-ink:#f3c486;--wait-bg:#262626;--wait-ink:#c6ccd6}}
 *{box-sizing:border-box}
-body{margin:0;padding:24px 16px 40px;background:var(--paper);color:var(--ink);font:16px/1.5 "Iowan Old Style",Georgia,"Times New Roman",serif;-webkit-text-size-adjust:100%}
+body{margin:0;padding:24px 16px 40px;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,sans-serif;-webkit-text-size-adjust:100%}
 .page,.foot{max-width:680px;margin:0 auto}
-.page{display:block}
+.page{display:block;overflow-wrap:anywhere}
+.head{background:var(--wash);border-radius:var(--radius);padding:20px}
+.head .amount{color:var(--accent)}
 h1{margin:4px 0 0;font-size:1.65rem;line-height:1.2}
 h2{margin:36px 0 12px;font-size:1.05rem;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}
 p{margin:8px 0}
@@ -583,7 +587,8 @@ a.button:focus-visible,.claim button:focus-visible,.claim input:focus-visible,.c
 .claim{display:grid;gap:14px;max-width:420px}
 .claim label{display:grid;gap:6px;font-weight:600;font-size:.95rem}
 .claim input,.claim select{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink)}
-.claim button{justify-self:start}
+.claim button{justify-self:stretch}
+@media(max-width:560px){a.button{width:100%;text-align:center}.claim select,.claim input{min-width:0;width:100%}}
 .foot{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
 @media (max-width:560px){body{padding:18px 14px 32px}.amount{font-size:2.15rem}table.parts thead{display:none}table.parts,table.parts tbody,table.parts tr,table.parts td{display:block;width:100%}table.parts tr{padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:var(--radius)}table.parts td{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border:0}table.parts td::before{content:attr(data-label);color:var(--muted);font-size:.8rem;letter-spacing:.04em;text-transform:uppercase;flex:0 0 auto}table.parts td:first-child::before{content:"Part"}}
 @media print{:root{--ink:#000;--muted:#444;--paper:#fff;--wash:#fff;--line:#bbb}body{padding:0}a.button,.claim,.progress progress{display:none}.foot{border-top:0}}

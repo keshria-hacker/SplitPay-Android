@@ -1,8 +1,10 @@
 # SplitPay Pay + Receive Deep Plan
 
-> **Scope:** Design a deep, uncompromising plan for users who both *pay* and *receive* through SplitPay, reusing ideas, code, design, algorithms, core and backend from `D:/projects/SplitPay/YouPI-PG-main`. No SplitPay invariants are weakened; YouPI core invariants remain intact.
+> This is a historical design. The current app defaults to phone storage. Use Receive → Start Wi-Fi sharing for browser access. A shared gateway remains optional. See [current architecture](ARCHITECTURE.md).
+
+> **Scope:** Design a deep, uncompromising plan for users who both *pay* and *receive* through SplitPay, reusing ideas, code, design, algorithms, core and backend from `[YouPI PG](https://github.com/youpi-pg/YouPI-PG)`. No SplitPay invariants are weakened; YouPI core invariants remain intact.
 >
-> **Naming note:** this original design calls the optional gateway "Connected mode". The app now labels it **Self-hosted gateway** (Receive → Order hosting → Self-hosted gateway). Everything else about the design is unchanged.
+> **Naming note:** this original design calls the optional gateway "Connected mode". The app now labels it **Self-hosted gateway** (Receive → Order storage → Self-hosted gateway). Everything else about the design is unchanged.
 
 ## 0. Implementation status
 
@@ -514,7 +516,7 @@ SMS Apps: `com.google.android.apps.messaging`, `com.samsung.android.messaging`.
 ---
 ## Credits & Pattern Origins
 
-This plan deeply incorporates patterns, algorithms, and designs from the **YouPI-PG-main** project (self-hosted UPI payment gateway at D:/projects/SplitPay/YouPI-PG-main). Credit is given for the following reusable building blocks that have been adapted for SplitPay's offline-first, no-backend constraints.
+This plan deeply incorporates patterns, algorithms, and designs from the **YouPI-PG-main** project (self-hosted UPI payment gateway at [YouPI PG](https://github.com/youpi-pg/YouPI-PG)). Credit is given for the following reusable building blocks that have been adapted for SplitPay's offline-first, no-backend constraints.
 
 ### YouPI-PG-main SDK Patterns Adapted for SplitPay
 
@@ -613,7 +615,7 @@ After following this plan, SplitPay will support the following user journeys:
 ---
 ## Credits & Pattern Origins
 
-This plan deeply incorporates patterns, algorithms, and designs from the **YouPI-PG-main** project (self-hosted UPI payment gateway at D:/projects/SplitPay/YouPI-PG-main). Credit is given for the following reusable building blocks that have been adapted for SplitPay's offline-first, no-backend constraints.
+This plan deeply incorporates patterns, algorithms, and designs from the **YouPI-PG-main** project (self-hosted UPI payment gateway at [YouPI PG](https://github.com/youpi-pg/YouPI-PG)). Credit is given for the following reusable building blocks that have been adapted for SplitPay's offline-first, no-backend constraints.
 
 ### YouPI-PG-main SDK Patterns Adapted for SplitPay
 

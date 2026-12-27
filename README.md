@@ -1,13 +1,17 @@
+![SplitPay: Split UPI payments into parts. स्प्लिटपे: यूपीआई भुगतान हिस्सों में बाँटें](screenshots/banner.svg)
+
 # SplitPay — Android App
 
-> Smart UPI installment splitter. Split large UPI payments into parts of ≤ ₹1,999 — under the 0.4% MDR threshold for merchants — and run them as a guided sequence. Merchants can also bundle up to 12 UPI accounts into one QR so a SplitPay payer's parts land across all of them.
+SplitPay is a free Android app for splitting UPI payments and receiving them across up to 12 UPI IDs. Orders live on the merchant’s phone by default. A laptop, cloud account and separate server installation are optional.
 
-![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
-![Platform: Android 7.0+](https://img.shields.io/badge/android-7.0%2B-brightgreen.svg)
-![Network: none](https://img.shields.io/badge/network-none-blue.svg)
-![Free & Open Source](https://img.shields.io/badge/free-open%20source-orange.svg)
-![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)
-![Under Development](https://img.shields.io/badge/under-development-red.svg)
+**[GitHub releases](https://github.com/keshria-hacker/SplitPay-Android/releases) · [User guide](APP.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md)**
+
+## Receive your first payment request
+
+1. Open **Receive**, enter your business name if desired, add a UPI ID and tap **Done**. Add more accounts under **Edit**.
+2. Enter the amount and tap **Create order QR**. A SplitPay customer scans it to review the assigned accounts. **Business QR** creates a reusable code without a fixed amount.
+3. For a customer without SplitPay, connect both phones to the same trusted Wi-Fi. Tap **Start Wi-Fi sharing** on the order, then **Share payment link**. Stop sharing when finished.
+4. Verify credits in the bank statement before handing over goods. A customer report is an alert. The app cannot guarantee settlement or fee savings.
 
 > [!WARNING]
 > ### 🚧 Beta Version — Under Active Development
@@ -35,52 +39,15 @@
 
 
 
-## 📸 Screenshots
+## Screenshots
 
-> Screenshots are taken from the current **beta** build and may differ slightly from future releases.
+Development build shown with sample data in Chromium. Wi-Fi controls use a simulated Android bridge. Release screens can differ.
 
-### Pay mode
+| Pay | First setup | Receive |
+|---|---|---|
+| ![Pay](screenshots/Pay.png) | ![Setup](screenshots/Setup.png) | ![Receive](screenshots/Receive.png) |
 
-<table>
-  <tr>
-    <td align="center"><img src="screenshots/Pay1.jpg" width="220" alt="Payee screen"><br><sub><b>1.</b> Payee — scan or type a UPI ID</sub></td>
-    <td align="center"><img src="screenshots/Pay2.jpg" width="220" alt="Amount screen"><br><sub><b>2.</b> Amount — quick chips &amp; note</sub></td>
-    <td align="center"><img src="screenshots/Pay3.jpg" width="220" alt="Plan screen"><br><sub><b>3.</b> Plan — equal or random split</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="screenshots/Pay4.jpg" width="220" alt="Execution mode"><br><sub><b>4.</b> Execution mode — Auto-Run / Manual, Turbo</sub></td>
-    <td align="center"><img src="screenshots/Pay5.jpg" width="220" alt="Auto-run progress"><br><sub><b>5.</b> Auto-Run — pay each part in sequence</sub></td>
-    <td align="center"><img src="screenshots/Pay6.jpg" width="220" alt="Manual ledger"><br><sub><b>6.</b> Manual ledger — confirm each part yourself</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="screenshots/Pay7.jpg" width="220" alt="Payment complete"><br><sub><b>7.</b> Done — receipt &amp; MDR saved</sub></td>
-    <td></td>
-    <td></td>
-  </tr>
-</table>
-
-### Receive mode
-
-<table>
-  <tr>
-    <td align="center"><img src="screenshots/Reciver1.jpg" width="220" alt="Receive accounts"><br><sub><b>8.</b> Receive — business name &amp; up to 12 UPI IDs</sub></td>
-    <td align="center"><img src="screenshots/Reciver2.jpg" width="220" alt="Merchant QR"><br><sub><b>9.</b> One QR for all accounts — share or print</sub></td>
-    <td></td>
-  </tr>
-</table>
-
-### Dashboard &amp; Settings
-
-<table>
-  <tr>
-    <td align="center"><img src="screenshots/Dashboard_pay1.jpg" width="220" alt="Pay history"><br><sub><b>10.</b> Dashboard — pay history</sub></td>
-    <td align="center"><img src="screenshots/Dashboard_reciver2.jpg" width="220" alt="Receive history"><br><sub><b>11.</b> Dashboard — receive history</sub></td>
-    <td align="center"><img src="screenshots/Setting1.jpg" width="220" alt="Settings"><br><sub><b>12.</b> Settings — default UPI app &amp; data</sub></td>
-  </tr>
-</table>
-
-
----
+[Dark mode](screenshots/Receive-dark.png) · [Payment request](screenshots/Order.png) · [Parts and reporting](screenshots/Parts.png)
 
 ## 📱 What the App Does
 
@@ -98,21 +65,28 @@ For a deeper walkthrough of the payment flow, the internals and the hard limits,
 - **Custom native popups** — pen-and-paper styled dialogs (light + dark)
 - **Receipt sharing** — copy, or share via WhatsApp / any installed app
 - **In-App Updates** — check GitHub for the latest release, then tap the download button when a new APK is available
-- **MDR savings calculator** (0.4% rule, capped at ₹300, for totals over ₹2,000 — see NPCI's current guidance for the applicable numbers)
+- **Illustrative fee calculator** using a sample 0.4% rate. Ask your payment provider about actual charges.
 
 **Receive mode** (new):
 - A merchant adds up to **12 UPI IDs** and gets back **one QR**.
 - Any ordinary UPI app scanning that QR pays only the **first (primary)** account — it's a completely standard `upi://pay?...` link with one extra, harmless query parameter.
 - A SplitPay payer scanning it sees every account and can spread their split across them, with a balanced default assignment and per-part manual override.
 - The merchant's business name and account list are saved on-device so the QR doesn't need regenerating each time.
-- **Auto-Verify (optional)** — with Android Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps, shows observed credits on the Receive screen and can pre-confirm a matching part in Pay mode. It is best-effort and never replaces the bank statement.
+- **Bank alerts (optional)** — with Android Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps, shows observed credits on the Receive screen and can pre-confirm a matching part in Pay mode. It is best-effort and never replaces the bank statement.
 
 #### Order hosting (no server needed by default)
-- **This phone** is the default host. **Receive → Order hosting → This phone** creates payment requests entirely in the app: the amount is split into ≤ ₹1,999 parts and spread across your saved accounts, and the QR carries the whole plan (`spq`). A SplitPay payer reads that plan **offline** — parts and accounts are read-only, because those are the transactions the merchant will check. Other UPI apps still just pay the primary account.
-- **Reports and reconciliation stay on the phone.** A bank alert picked up by the on-device listener, or **Mark paid** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Host on this phone** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
+- **This phone** is the default host. **Receive → Create order QR** creates payment requests entirely in the app: the amount is split into ≤ ₹1,999 parts and spread across your saved accounts, and the QR carries the whole plan (`spq`). A SplitPay payer reads that plan **offline** — parts and accounts are read-only, because those are the transactions the merchant will check. Other UPI apps still just pay the primary account.
+- **Reports and reconciliation stay on the phone.** A bank alert picked up by the on-device listener, or **Report payment** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
 - **Orders** lists the requests kept on this device with today's **Claimed / Reported / Reconciled** totals, and each order shows its parts, UTRs and statement matching.
-- **Host on this phone (same Wi-Fi).** **Receive → Order hosting → Host on this phone** starts a small HTTP server on the phone's Wi-Fi address (port 8787) and a foreground-service notification while the app is in the background. A payer on the same network opens `http://<phone-ip>:8787/o/<token>` in any browser — no app, no laptop, no internet. They see the parts, open a part's UPI link, and report a part they paid (UTR optional); the report arrives on this phone as an alert, and **Mark paid** updates the payer's page too. LAN-only by design: plain HTTP on a private network, not reachable from the internet.
-- **Self-hosted gateway (optional).** A merchant who wants one order book across devices can host [`server/`](server/README.md) on a laptop or server and choose **Self-hosted gateway** in the same panel (gateway URL, merchant ID, API key — the key is encrypted with the Android Keystore and the WebView never sees it).   Orders are then created server-side and the QR carries a short order token instead of the plan. The full gateway is one zero-dependency Node process and one SQLite file; it runs on a PC, a VPS, or an Android phone with Termux. See [`server/docs/SELF-HOST.md`](server/docs/SELF-HOST.md) for PC and phone-only setup.
+- **Wi-Fi sharing** lets a customer open a payment request without installing SplitPay. No computer or account is needed.
+
+  1. Open **Receive**, enter your business name and add your UPI IDs. Put your main ID first.
+  2. Enter the amount and tap **Create order QR**. Customers with SplitPay can scan the QR directly.
+  3. For a browser link, connect both phones to the same trusted Wi-Fi. Tap **Start Wi-Fi sharing** on the request, then **Share payment link**. Send it only to that customer. Anyone with the link on this network can view the order and report a payment.
+  4. The customer pays each part in their UPI app and returns to the browser to report it. Check your bank history before treating any report as paid. The local page uses plain HTTP on port 8787. UPI payments still need connectivity.
+  5. Tap **Stop Wi-Fi sharing** in Receive or stop hosting from the notification. Changing networks or Android background limits can stop sharing. Reopen the request and share a fresh link if the address changes.
+
+- **Self-hosted gateway (optional).** A merchant who wants one order book across devices can host [`server/`](server/README.md) on a laptop or server and choose **Receive → Order storage → Self-hosted gateway** (gateway URL, merchant ID, API key — the key is encrypted with the Android Keystore and the WebView never sees it).   Orders are then created server-side and the QR carries a short order token instead of the plan. The full gateway is one zero-dependency Node process and one SQLite file; it runs on a PC, a VPS, or an Android phone with Termux. See [`server/docs/SELF-HOST.md`](server/docs/SELF-HOST.md) for PC and phone-only setup.
 - The gateway adds: a payer page (`/o/<token>`) with a claim form, slot controls and receipt for a payer without SplitPay, **group bills** (split one merchant bill between named people; each participant gets a private, app-compatible payer page and the merchant can reconcile the whole group with one statement), bank **CSV/TSV import** (header aliases, ₹ and commas, debits skipped, unreadable rows reported), a server-rendered console at `/admin`, **daily-close reports** with an IST date range and a part-level CSV for accountants, signed webhooks with replay, and an SSE state stream. It ships with a Dockerfile, compose file, OpenAPI contract and a backup script; see [`server/docs/DEPLOYMENT.md`](server/docs/DEPLOYMENT.md) and [`server/docs/SELF-HOST.md`](server/docs/SELF-HOST.md).
 - Both hosts run the same **payment-session slot queue**: one attempt in flight per receiving account, a 5-minute window while the payer is in their UPI app and a 30-second window after they report payment. A slot is freed by an observation, failure, cancellation or expiry, and the next queued part is promoted. On this phone the app times the slots itself; with a gateway the server does.
 - Slots are optional. To use them: open a request under **Receive → Orders**, tap **Start slot** on a part (5-minute countdown), then **Customer paid** when they say they've paid (30-second confirmation window) or **Cancel** to free the account. A part assigned to a busy account waits as **Queued** and starts by itself. See [Using payment slots](APP.md#using-payment-slots) for the full walkthrough.
@@ -210,7 +184,7 @@ If SplitPay is useful, [star the repository](https://github.com/keshria-hacker/S
 
 **Step 1 — Payee.** Scan a UPI QR with the camera (a `setTimeout`-driven jsQR loop on a downscaled 480px frame, ~8 fps to save CPU/battery) or pick from gallery/photo, or type a UPI ID. Scanned `pa=`/`pn=` fields are validated and length-capped. If the scanned QR is a SplitPay merchant QR (see Receive mode), every account it carries is picked up here too. Saved UPI IDs appear as an autocomplete list under the field — tap one, or reach it with Tab and select it with Enter/Space.
 
-**Step 2 — Amount.** Amount input is sanitized (integer rupees, capped at ₹10,000) and has a **×** button to clear it. Quick chips (**₹2,000 / ₹3,000 / ₹5,000 / ₹7,500 / ₹10,000**) highlight when matching, and the last used amount is pre-filled. A live hint shows how many parts the amount will split into and the MDR fee that avoids (debounced, so typing stays smooth), and **Enter** advances to the plan screen.
+**Step 2 — Amount.** Amount input is sanitized (integer rupees, capped at ₹10,000) and has a **×** button to clear it. Quick chips (**₹2,000 / ₹3,000 / ₹5,000 / ₹7,500 / ₹10,000**) highlight when matching, and the last used amount is pre-filled. A live hint shows how many parts the amount will split into (debounced, so typing stays smooth), and **Enter** advances to the plan screen.
 
 **Step 3 — Plan.** The app computes the **minimum number of parts** `⌈total / 1999⌉`; you can raise it (max 200). Choose **Equal** or **Random** amounts, edit any part inline, and the sum-check bar turns green only when `Σ parts === total` and every part is within `[₹1, ₹1,999]`. **If the payee is a multi-account merchant**, each part also gets a receiving-account picker, defaulting to a balanced-by-amount assignment across all the merchant's accounts (biggest parts placed first, always onto whichever account has received the least so far); a "one part per account" shortcut and per-part manual overrides are both available.
 
@@ -218,7 +192,7 @@ If SplitPay is useful, [star the repository](https://github.com/keshria-hacker/S
 - *Auto-Run*: builds a `upi://pay?...` link per part — routed to the part's assigned account for multi-account merchants — and sets it as the "Open UPI App" link's `href`; navigating that link is intercepted by `SplitPayWebViewClient.shouldOverrideUrlLoading` and handed to `launchUpiIntent()`, which opens the installed UPI app. When you return, `visibilitychange` (+ a native `onVisReturn()` nudge from `MainActivity`) triggers the confirm sheet. **Turbo** chains parts back-to-back; otherwise a 3-2-1 countdown runs. You can **Pause**, **Skip**, **Mark Done**, **Show QR**, or **Retry** any part.
 - *Manual*: a ledger list where each part unlocks only after the previous one is marked paid/failed — each row shows its destination account (for multi-account merchants) and has Pay / Show-QR / Done actions.
 
-**Step 5 — Done.** Receipt with per-part ✓/✕ and destination account, MDR savings card, share or copy.
+**Step 5 — Done.** Receipt with per-part ✓/✕ and destination account, illustrative fee estimate, share or copy.
 
 ### Receive mode
 
@@ -265,7 +239,7 @@ app/src/main/
 │   ├── net/
 │   │   └── GatewayClient.kt            # Optional self-hosted gateway: HTTPS calls, key from Keystore
 │   ├── service/
-│   │   └── PaymentNotificationService.kt # Optional Auto-Verify: allow-listed credit notifications
+│   │   └── PaymentNotificationService.kt # Optional Bank alerts: allow-listed credit notifications
 │   ├── host/                           # On-phone LAN order host (optional, off by default)
 │   │   ├── LanHost.kt                  # tiny HTTP server: /o/<token> page + claim form
 │   │   ├── HostService.kt              # foreground service keeping the host alive
@@ -323,7 +297,7 @@ app/src/main/
 | `AndroidBridge.hasUpiApp()` | is any UPI app installed? |
 | `AndroidBridge.getUpiApps()` / `getPreferredUpiApp()` / `setPreferredUpiApp(pkg)` / `getPreferredUpiAppName()` | installed UPI apps and the default chosen in Settings |
 | `AndroidBridge.payWithUpi(link, attemptId)` | validates `pa`, launches through `UpiLauncher` (explicit package when set) and awaits the result |
-| `AndroidBridge.isNotificationAccessGranted()` / `openNotificationAccessSettings()` | Auto-Verify state, and the Notification Access settings deep link |
+| `AndroidBridge.isNotificationAccessGranted()` / `openNotificationAccessSettings()` | Bank alerts state, and the Notification Access settings deep link |
 | `AndroidBridge.onPaymentStarted(total, parts, mode)` / `onPartResult(index, amount, ok)` / `onSequenceFinished(...)` | per-run telemetry into Kotlin |
 | `AndroidBridge.checkForUpdates(url)` | opens an external link — the GitHub repo, or the APK download from About |
 | `AndroidBridge.setThemePref(t)` / `getThemePref()` | sync theme choice to `SharedPreferences` |
@@ -419,7 +393,7 @@ Found a vulnerability? Please see the reporting process in [SECURITY.md](SECURIT
 | Tool | Version |
 |------|---------|
 | Android Studio | Latest stable (must support AGP 9.4.1) |
-| JDK | 17+ (bundled in Studio) |
+| JDK | 25 for the pinned Gradle daemon, Java 17 bytecode |
 | Android SDK | API 37 (`compileSdk`) |
 
 ### Run / Debug
@@ -429,7 +403,7 @@ Found a vulnerability? Please see the reporting process in [SECURITY.md](SECURIT
 
 CLI build:
 ```bash
-./gradlew assembleDebug     # → app/build/outputs/apk/debug/app-debug.apk
+bash gradlew assembleDebug     # → app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### Release
@@ -441,8 +415,8 @@ CLI build:
 2. Uncomment and fill `signingConfigs.release` in `app/build.gradle.kts`.
 3. Build:
    ```bash
-   ./gradlew bundleRelease    # → app-release.aab  (store upload)
-   ./gradlew assembleRelease  # → app-release.apk  (direct install/testing)
+   bash gradlew bundleRelease    # → app-release.aab  (store upload)
+   bash gradlew assembleRelease  # → app-release.apk  (direct install/testing)
    ```
 
 ### Working on just the UI
@@ -472,7 +446,7 @@ npm run e2e:browser   # app UI + console in headless Chrome over CDP
 npm run e2e:visual    # screenshot comparison against scripts/visual-baselines/
 ```
 
-Android unit test: `./gradlew testDebugUnitTest` (covers UPI response parsing). The browser and visual checks skip when no Chrome/Edge is found; set `CHROME_PATH` to point at one. The committed visual baselines come from the Ubuntu CI runner. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Android unit test: `bash gradlew testDebugUnitTest` (covers UPI response parsing). The browser and visual checks skip when no Chrome/Edge is found; set `CHROME_PATH` to point at one. The Linux visual checks require `fonts-dejavu-core`. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ---
 
@@ -514,7 +488,7 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
 | UI assets | `index.html` + `css/styles.css` + 21 JS modules (see [Code Map](#-code-map)) + bundled jsQR/qrcodejs |
-| Permissions | CAMERA, VIBRATE, INTERNET, plus FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS and ACCESS_WIFI_STATE for **Host on this phone** (a foreground service and its notification while the LAN server runs; the offline app itself makes no HTTP calls) |
+| Permissions | CAMERA, VIBRATE, INTERNET, plus FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS ACCESS_WIFI_STATE and ACCESS_NETWORK_STATE for **Host on this phone** (a foreground service and its notification while the LAN server runs; the offline app itself makes no HTTP calls) |
 | Data stored | UPI history, pay & receive history, preferences, merchant accounts and hosted orders — on-device in the WebView's `localStorage`. **Host on this phone** keeps the shared order registry in `SharedPreferences` (`lanOrders`, newest 50). Gateway hosting additionally keeps the gateway URL + merchant id in `SharedPreferences` and the API key encrypted in the Android Keystore; order data then goes only to the gateway the merchant configured |
 | Gateway | 0.2.0 — Node.js 22.13+, zero npm dependencies, one SQLite file, OpenAPI 1.2.0 |
 | License | MIT — see [LICENSE](LICENSE) |
@@ -562,21 +536,21 @@ elsewhere in these docs have somewhere to point.
 ### Order hosting on your Wi-Fi
 
 - **A phone with no laptop can now host a payer page of its own.**
-  **Receive → Order hosting → Host on this phone** runs a small HTTP server
+  **Receive → Start Wi-Fi sharing** runs a small HTTP server
   (`LanHost.kt`, port 8787) kept alive by a foreground service, and every
   local order gets a LAN link `http://<phone-ip>:8787/o/<token>`.
   A payer on the same Wi-Fi opens it in any browser, sees the parts, opens
   a part's UPI link, and can report a part they paid (UTR optional).
   Reports arrive on the phone as alerts — settled parts are hidden from the
   pay list and cannot be claimed again, a UTR already on another part is
-  refused, and a repeated report that adds nothing is silent. **Mark paid**
+  refused, and a repeated report that adds nothing is silent. **Report payment**
   on the order screen re-syncs the order to the host so the payer's open
   page shows it too. LAN-only by design — plain HTTP on a private network,
   not reachable from the internet.
 
 ### Orders hosted in the app
 
-- **Receive orders no longer need a server.** **Receive → Order hosting**
+- **Receive orders no longer need a server.** **Receive → Order storage**
   defaults to **This phone**: the order book, slots and statement matching
   run in `local.js` against `localStorage`, and the QR carries the full plan
   (`spq`), so a SplitPay payer loads the exact parts and accounts with no

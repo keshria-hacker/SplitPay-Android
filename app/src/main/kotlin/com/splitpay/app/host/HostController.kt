@@ -27,8 +27,8 @@ object HostController {
             val intent = Intent(context, HostService::class.java)
             ContextCompat.startForegroundService(context, intent)
         } catch (_: Exception) {
-            // Service could not start (e.g. permission); the host still serves
-            // while the activity is foregrounded.
+            host.stop()
+            return null
         }
         return host
     }

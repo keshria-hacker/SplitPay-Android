@@ -1,8 +1,6 @@
 # Deploying the SplitPay Gateway
 
-A single Node process, a single SQLite file, no npm dependencies. The gateway
-is optional: the Android app works without it, and only a merchant who wants
-server-side orders, payer claims and statement reconciliation needs it.
+Use this guide for a shared Node.js gateway backed by SQLite. For one merchant phone, [the built-in Android host](SELF-HOST.md#use-only-the-android-app) already supports QR orders, local browser reports and statement matching. Keep its HTTP port 8787 private. The TLS and reverse proxy instructions below apply only to the separate gateway.
 
 > The Android app refuses a non-HTTPS gateway URL. Terminate TLS in front of
 > this service — do not expose plain HTTP to the internet.
@@ -131,7 +129,7 @@ readers, not two writers in different processes.
 1. Open `https://pay.example.com/admin`.
 2. Sign in with `SPLITPAY_ADMIN_TOKEN`.
 3. Enroll the merchant — the API key and webhook secret are shown **once**.
-4. Paste the key into the app: **Receive → Order hosting → Self-hosted gateway** (URL, merchant ID, key).
+4. Paste the key into the app: **Receive → Order storage → Self-hosted gateway** (URL, merchant ID, key).
 5. Add the merchant's receiving UPI IDs under **Accounts** (first line is primary).
 6. Create an order from the console or from the app's **Payment request** card;
    use **Groups** for one bill split between named people, and **Reports** for
