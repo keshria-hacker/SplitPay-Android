@@ -1498,17 +1498,15 @@
       <div class="about-section">
         <div class="about-section-head">Check for Updates</div>
         <div class="about-disclaimer" style="margin-top: 16px;">
-          <span id="update-status" aria-live="polite">Tap below to check GitHub for the latest release.</span>
+          <span id="update-status" aria-live="polite">Download the latest APK from GitHub or check which version is available.</span>
         </div>
         <div style="margin-top: 24px; text-align: center;">
-          <button class="btn btn-pri btn-full" id="check-update-btn" onclick="checkForUpdates()">
+          <a class="btn btn-pri btn-full" id="update-download-btn"
+             href="https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk" onclick="downloadLatest(event)">Download latest APK</a>
+          <button class="btn btn-ghost btn-full" id="check-update-btn" onclick="checkForUpdates()" style="margin-top:12px;">
             <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-refresh"/></svg>
-            Check for latest
+            Check latest version
           </button>
-          <a class="btn btn-ghost btn-full update-download-btn" id="update-download-btn"
-             href="#" target="_blank" rel="noopener" onclick="downloadLatest(event)" style="display:none;">
-            Download latest version
-          </a>
         </div>
       </div>
     </div>

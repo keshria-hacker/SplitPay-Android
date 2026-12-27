@@ -2,6 +2,10 @@
 
 # SplitPay — Android App
 
+### [⬇ Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)
+
+Android 7.0 and newer · Beta · Direct download from GitHub
+
 SplitPay is a free Android app for splitting UPI payments and receiving them across up to 12 UPI IDs. Orders live on the merchant’s phone by default. A laptop, cloud account and separate server installation are optional.
 
 **[GitHub releases](https://github.com/keshria-hacker/SplitPay-Android/releases) · [User guide](APP.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md)**
@@ -155,15 +159,13 @@ See [server/README.md](server/README.md) for the API, [server/docs/SELF-HOST.md]
 
 > 🚧 **Beta build** — expect rough edges. Please test with small amounts first.
 
-1. [![Download APK](https://img.shields.io/badge/Download-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/keshria-hacker/SplitPay-Android/releases/latest)
-
-   *or* Grab the latest APK from the [Releases](../../releases) page,
-
-   *or* build it yourself (see [Build Instructions](#-build-instructions)).
-
-2. Allow "Install from unknown sources" for your browser/file manager if prompted.
-
+1. Tap **[Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)**. On Redmi, open the download notification or **Files → Downloads → SplitPay.apk**.
+2. Review the Android installation prompt and tap **Install**. If prompted, allow installation for the browser or file manager you used. You can turn that permission off afterwards.
 3. Make sure at least one UPI app (GPay / PhonePe / Paytm / BHIM) is installed.
+
+**Upgrading from an older beta?** Version 1.3.2 introduces the signed release app. Older debug builds keep their own orders and history. Keep the old app installed until you have saved the records you need.
+
+[Release notes and checksums](https://github.com/keshria-hacker/SplitPay-Android/releases/latest) · [Build from source](#-build-instructions)
 
 ---
 
@@ -429,17 +431,16 @@ bash gradlew assembleDebug     # → app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### Release
-1. Generate a keystore (keep it safe — it's required for all future updates):
-   ```bash
-   keytool -genkey -v -keystore splitpay-release.jks -alias splitpay \
-     -keyalg RSA -keysize 2048 -validity 10000
-   ```
-2. Uncomment and fill `signingConfigs.release` in `app/build.gradle.kts`.
-3. Build:
-   ```bash
-   bash gradlew bundleRelease    # → app-release.aab  (store upload)
-   bash gradlew assembleRelease  # → app-release.apk  (direct install/testing)
-   ```
+Use the existing release keystore for every update to `com.splitpay.app`. Keep the keystore and password private, backed up separately and outside Git. With Android SDK Build Tools on your PATH, run the following from the repository root. Set `KEYSTORE_PATH` to your private keystore. The signer prompts for the password.
+
+```bash
+bash gradlew assembleRelease testDebugUnitTest
+apksigner sign --ks "$KEYSTORE_PATH" --ks-key-alias splitpay --out SplitPay.apk app/build/outputs/apk/release/app-release-unsigned.apk
+apksigner verify --verbose --print-certs SplitPay.apk
+sha256sum SplitPay.apk > SplitPay.apk.sha256
+```
+
+Compare the signer fingerprint with the prior signed release. Attach only the verified APK and its checksum to GitHub Releases. Keep the asset name **SplitPay.apk** so the README and in-app download links keep working.
 
 ### Working on just the UI
 

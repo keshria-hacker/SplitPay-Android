@@ -177,14 +177,11 @@ const REPO_WEB  = 'https://github.com/' + REPO_SLUG;
 function checkForUpdates() {
   const status = document.getElementById('update-status');
   const button = document.getElementById('check-update-btn');
-  const download = document.getElementById('update-download-btn');
   const apiUrl = 'https://api.github.com/repos/' + REPO_SLUG + '/releases/latest';
-  const releaseUrl = REPO_WEB + '/releases/latest';
 
   if (!status || !button) return;
   button.disabled = true;
   button.textContent = 'Checking GitHub…';
-  if (download) download.style.display = 'none';
   status.textContent = 'Fetching the latest release…';
 
   fetch(apiUrl, { headers: { Accept: 'application/vnd.github+json' } })
@@ -194,23 +191,10 @@ function checkForUpdates() {
     })
     .then(release => {
       const tag = typeof release.tag_name === 'string' ? release.tag_name : 'latest release';
-      const asset = Array.isArray(release.assets)
-        ? release.assets.find(item => typeof item.browser_download_url === 'string' &&
-          /\.apk$/i.test(item.name || ''))
-        : null;
-      const url = asset?.browser_download_url || release.html_url || releaseUrl;
-      status.textContent = `Latest available: ${tag}. Tap “Download latest version” to get it.`;
-      if (download) {
-        download.href = url;
-        download.style.display = 'inline-flex';
-      }
+      status.textContent = `Latest available on GitHub: ${tag}`;
     })
     .catch(() => {
-      status.textContent = 'Could not check GitHub. Open Releases to check manually.';
-      if (download) {
-        download.href = releaseUrl;
-        download.style.display = 'inline-flex';
-      }
+      status.textContent = 'Could not check the version. You can still try the APK download.';
     })
     .finally(() => {
       button.disabled = false;
