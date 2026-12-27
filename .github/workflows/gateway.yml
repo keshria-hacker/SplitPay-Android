@@ -8,11 +8,15 @@ on:
     branches: [main, master, SplitPay]
     paths:
       - 'server/**'
+      - 'relay/**'
+      - 'wrangler.jsonc'
       - 'app/src/main/assets/**'
       - '.github/workflows/gateway.yml'
   pull_request:
     paths:
       - 'server/**'
+      - 'relay/**'
+      - 'wrangler.jsonc'
       - 'app/src/main/assets/**'
       - '.github/workflows/gateway.yml'
   workflow_dispatch:

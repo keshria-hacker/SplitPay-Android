@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SplitPay · Payment request</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;background:#f6f6f5;color:#191919;margin:0}
+main{max-width:480px;margin:auto;padding:20px}header,article,section{display:flex;flex-direction:column;gap:10px}
+header{padding:18px 2px}h1,p{margin:0}h1{font-size:1.35rem}strong{font-size:2rem;letter-spacing:-.04em}
+article{padding:18px;border:1px solid #ddd;border-radius:18px;background:white}span,p{color:#505050}
+button{padding:13px;border-radius:12px;text-align:center;font:600 1rem system-ui;color:inherit;background:white;border:1px solid #999;cursor:pointer}
+.pay{background:#151515;color:white;text-decoration:none;border-color:#151515}
+p{font-size:.94rem;margin-bottom:12px}b{font-size:1.15rem}main{overflow-wrap:anywhere}
+button:disabled{opacity:.6}footer{margin:18px 0;color:#555;font-size:.9rem}
+</style>
+<main>
+<b>SplitPay</b>
+<header><h1 id="name">Payment request</h1><strong id="amount"></strong><span id="progress"></span></header>
+<p id="notice" role="status">Checking this link…</p>
+<section id="parts"></section>
+<footer>Verify the name and UPI ID with the merchant. Enter your PIN only in your UPI app. Check pending transfers with your bank before trying again.</footer>
+<button id="refresh">Refresh status</button>
+</main>
+<script src="/checkout.js"></script>
+</html>

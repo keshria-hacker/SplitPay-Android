@@ -21,15 +21,13 @@
      sees it, or when the merchant taps the part. Both only mark a part
      OBSERVED; a bank statement is still the only thing that reconciles.
 
-   Storage is best-effort: a full or blocked localStorage yields an empty
-   order book rather than breaking the app.
+   A storage error stops publication. Never silently evict a hosted bill.
    ═══════════════════════════════════════════════════════════════════ */
 
 const LocalHost = (() => {
   'use strict';
 
   const KEY        = 'local_orders';
-  const MAX_ORDERS = 50;
   const ACTIVE_MS  = 5 * 60 * 1000;
   const CONFIRM_MS = 30 * 1000;
   const OPEN       = ['INITIATED', 'ACTIVE', 'PROCESSING'];
@@ -41,14 +39,15 @@ const LocalHost = (() => {
   function _read () {
     try {
       const raw = localStorage.getItem('sp_' + KEY);
-      const list = raw ? JSON.parse(raw) : [];
-      return Array.isArray(list) ? list.filter(o => o && typeof o === 'object') : [];
-    } catch { return []; }
+      const list = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(list) || list.some(o => !o || typeof o.id !== 'string' || !Array.isArray(o.parts))) throw new Error();
+      return list;
+    } catch { throw _err('Could not read orders. Keep app data and check phone storage.', 'STORAGE_READ'); }
   }
 
   function _write (list) {
-    try { localStorage.setItem('sp_' + KEY, JSON.stringify(list.slice(0, MAX_ORDERS))); }
-    catch { /* quota or blocked storage: the order still works for this screen */ }
+    try { localStorage.setItem('sp_' + KEY, JSON.stringify(list)); }
+    catch { throw _err('Order not saved. Free up phone storage before continuing.', 'STORAGE_WRITE'); }
   }
 
   function _find (id) {
@@ -88,6 +87,7 @@ const LocalHost = (() => {
       id: order.id,
       token: '',
       local: true,
+      internet: order.internet || null,
       createdAt: new Date(order.createdAt).toISOString(),
       amountPaise: order.amountPaise,
       amount: _rupees(order.amountPaise),
@@ -213,6 +213,7 @@ const LocalHost = (() => {
   /** A credit seen by this phone's bank-alert listener: an alert, not proof. */
   function observe (id, partNo, utr) {
     return _edit(id, order => {
+      if (order.cancelled) throw _err('Order is cancelled', 'ORDER_CLOSED');
       const part = order.parts.find(p => p.partNo === partNo);
       if (!part) throw _err('No such part', 'NO_PART');
       if (part.status === 'RECONCILED') return _view(order);
@@ -421,6 +422,13 @@ const LocalHost = (() => {
 
   return Object.freeze({
     create, list, get, observe, cancel,
+    setInternet(id, link) {
+      return _edit(id, order => {
+        if (link && order.cancelled) throw _err('Order is cancelled', 'ORDER_CLOSED');
+        order.internet = link;
+        return _view(order);
+      });
+    },
     sessions, startSession, sessionAction, reconcile, planFromScan,
     // Test-only helpers keep the constants and settle logic honest.
     _settle, _view, ACTIVE_MS, CONFIRM_MS, OPEN,

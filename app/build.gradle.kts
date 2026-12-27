@@ -23,8 +23,8 @@ android {
         // an already-installed build; versionName is the human-facing version
         // and must be kept in step with the two chips in index.html's About
         // screen (they are hardcoded) and with the release tag on GitHub.
-        versionCode   = 3
-        versionName   = "1.1.0"
+        versionCode   = 6
+        versionName   = "1.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -135,4 +135,24 @@ dependencies {
     // bugs that touch exactly the installSplashScreen() + edge-to-edge path
     // MainActivity.onCreate() runs on every launch.
     implementation("androidx.core:core-splashscreen:1.2.0")
+}
+
+// Bundle the same documentation that ships with the source tree.
+abstract class BundleGuide : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val readme: RegularFileProperty
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        readme.get().asFile.copyTo(output.file("README.md").get().asFile, overwrite = true)
+    }
+}
+androidComponents.onVariants { variant ->
+    val guide = tasks.register<BundleGuide>("bundle${variant.name.replaceFirstChar { it.uppercase() }}Guide") {
+        readme.set(rootProject.layout.projectDirectory.file("README.md"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(guide, BundleGuide::output)
 }

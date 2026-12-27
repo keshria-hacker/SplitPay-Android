@@ -21,7 +21,8 @@ let _dashQuery  = '';      // active filter text, lower-cased
 
 function openDashboard() {
   haptic('light');
-  _dashTab    = 'pay';
+  _dashTab    = _appMode;
+  if (_dashTab === 'receive') gwLoadHomeTotals(true);
   _dashOpenId = null;
   _dashQuery  = '';
   const box = $('dash-search');
@@ -45,6 +46,7 @@ function dashTab(tab) {
   if (tab === _dashTab) return;
   haptic('light');
   _dashTab    = tab;
+  if (tab === 'receive') gwLoadHomeTotals(true);
   _dashOpenId = null;
   syncDashTabs();
   renderDashboard();
@@ -129,7 +131,7 @@ function renderPayDash() {
     return `
       <div class="dstat"><div class="dstat-v">₹${sent.toLocaleString('en-IN')}</div><div class="dstat-l">Total sent</div></div>
       <div class="dstat"><div class="dstat-v">${all.length}</div><div class="dstat-l">Split payments</div></div>
-      <div class="dstat"><div class="dstat-v">₹${saved.toFixed(0)}</div><div class="dstat-l">Est. MDR saved</div></div>`;
+      <div class="dstat"><div class="dstat-v">₹${saved.toFixed(0)}</div><div class="dstat-l">Example fee difference</div></div>`;
   })());
 
   // Clear / share stay bound to the FULL history, so they never vanish
@@ -139,7 +141,7 @@ function renderPayDash() {
 
   if (!all.length) {
     setHtml('dash-pay-list',
-      `<div class="dash-empty">No payments yet.<br>Completed split payments show up here.</div>`);
+      `<div class="dash-empty"><strong>No payments yet</strong>Review each transfer here after you finish a payment.<button class="btn btn-ghost" onclick="closeDashboard(false); setAppMode('pay')">Go to Pay</button></div>`);
     return;
   }
   if (!hist.length) {
@@ -229,7 +231,7 @@ function renderRecvDash() {
 
   if (!all.length) {
     setHtml('dash-recv-list',
-      `<div class="dash-empty">No merchant QR codes generated yet.<br>Every QR you generate in Receive mode is logged here — this app has no backend, so it can't show whether a payer actually paid it.</div>`);
+      `<div class="dash-empty"><strong>No business QRs yet</strong>Reusable codes appear here when you create them. Check individual bills under Review orders.</div>`);
     return;
   }
   if (!hist.length) {

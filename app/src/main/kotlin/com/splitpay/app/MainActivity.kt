@@ -241,8 +241,8 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             useWideViewPort                 = true
             loadWithOverviewMode            = true
-            setSupportZoom(true)
-            builtInZoomControls             = true
+            setSupportZoom(false)
+            builtInZoomControls             = false
             displayZoomControls             = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             // FIX: was LOAD_CACHE_ELSE_NETWORK, which prefers the cache and

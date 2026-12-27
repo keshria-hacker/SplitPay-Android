@@ -324,6 +324,7 @@ function checkNotificationAccess() {
   } else {
     banner.style.display = 'none';
   }
+  $('receive-access').innerHTML = banner.innerHTML;
 }
 
 function onMerchantPaymentObserved(amount, utr, sender) {
@@ -334,6 +335,18 @@ function onMerchantPaymentObserved(amount, utr, sender) {
     ts: Date.now()
   });
 
+  _observedCredits.length = Math.min(5, _observedCredits.length);
+  const recent = $('latest-credit');
+  recent.hidden = false;
+  recent.textContent = 'Latest bank alert · ₹' + Number(amount).toLocaleString('en-IN') +
+    ' at ' + new Date().toLocaleTimeString() + ' · Check your account';
+
+  const alert = $('order-alert');
+  if ($('scm3').classList.contains('active')) {
+    alert.hidden = false;
+    alert.textContent = recent.textContent + '. Confirm which part it belongs to.';
+  }
+
   const liveCard = $('mq-live-card');
   const liveCount = $('mq-live-count');
   const liveList = $('mq-live-list');
@@ -341,7 +354,7 @@ function onMerchantPaymentObserved(amount, utr, sender) {
   if (liveCard && liveCount && liveList) {
     liveCard.style.display = 'block';
     liveCount.textContent = _observedCredits.length;
-    liveList.innerHTML = _observedCredits.slice(0, 5).map(c => `
+    liveList.innerHTML = _observedCredits.map(c => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;background:var(--bg);border-radius:6px;border:1px solid var(--bdr);">
         <div>
           <div style="font-weight:700;color:var(--ok);">+ ₹${Number(c.amount).toLocaleString('en-IN')}</div>
@@ -356,8 +369,7 @@ function onMerchantPaymentObserved(amount, utr, sender) {
 function _mGo(screen) {
   _mScreen = screen;
   goTo(screen);
-  // The merchant home carries today's money; refresh it (cached for a minute
-  // inside gwLoadHomeTotals) without blocking the screen change.
+  // Warm the dashboard totals and order list when returning to Receive.
   if (screen === 'm1' && typeof gwLoadHomeTotals === 'function') gwLoadHomeTotals();
 }
 
@@ -423,7 +435,16 @@ async function merchantShare() {
   haptic('light');
   let cv;
   try { cv = _mPoster(); } catch (e) { toast('Could not create image', true); return; }
-  const name = _mFileName();
+  return shareQrImage(cv, _mFileName(), UpiQr.fitName(_mName) || 'Merchant QR');
+}
+
+function shareOrderImage() {
+  const canvas = $('gq-canvas');
+  if ($('gq-send').hidden || !canvas.width || !Gateway.isLocalHost()) return;
+  return shareQrImage(canvas, 'SplitPay-' + Gateway.merchantOrder().id + '.png', 'SplitPay payment request');
+}
+
+async function shareQrImage(cv, name, title) {
   const url  = cv.toDataURL('image/png');
 
   // 1 — Native share sheet (Android app). Falls through on older builds
@@ -436,7 +457,7 @@ async function merchantShare() {
     const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
     const file = new File([blob], name, { type: 'image/png' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: UpiQr.fitName(_mName) || 'Merchant QR' });
+      await navigator.share({ files: [file], title });
       return;
     }
   } catch (e) {

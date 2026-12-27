@@ -80,7 +80,7 @@ Connected mode is **opt-in** and orchestrated by a new `splitpay-gateway` servic
 
 | Feature | Pay Mode | Receive Mode |
 |---|---|---|
-| **Live observation** | Notification Access watches for credits of exact part amounts; auto-confirm appears when a matching part is awaiting confirmation. | Observed credits appear in a live card on the QR screen (in-memory list). |
+| **Live observation** | Incoming alerts never confirm a payer transfer. | Observed credits appear in a live card on the QR screen (in-memory list). |
 | **Queue management** | When a part's UPI session expires, the next part in the sequence can be auto-enqueued. | New payments are enqueued into the merchant's active receiving account via `queueEngine.enqueueOrActivate`. |
 | **SSE checkout state** | Customer can view `GET /api/v1/checkout/:id/state` after signing in; shows status, timer, UPI link. | Merchant can view live session state via SSE; promotes next queued customer. |
 | **Auto-verify** | Optional; if Notification Access is granted, the app forwards observed credits to the web layer. | Optional; same observer, live card on QR screen. |
@@ -89,7 +89,7 @@ Connected mode is **opt-in** and orchestrated by a new `splitpay-gateway` servic
 **UX flow when connected mode is on:**
 1. Merchant enables connected mode → prompts for API key (once, stored in `SharedPreferences` encrypted via Android Keystore).
 2. Payer starts a pay sequence → if connected mode is active, the app attempts to bind the session to a registered device (YouPI `X-Device-Id / X-Signature` flow).
-3. Observed credits from Notification Access are forwarded; if the amount matches an awaiting part, the confirmation sheet auto-presets "confirmed".
+3. Incoming credit notifications are merchant alerts only.
 4. Merchant sees the payment flow through SSE/queue engine; the next part can be auto-advanced.
 5. If connected mode is off, everything falls back to the existing offline flow.
 
@@ -584,7 +584,7 @@ After following this plan, SplitPay will support the following user journeys:
 ### Connected Mode (opt-in, merchant API key required)
 - Merchant enables connected mode and provides an API key (once, via runtime prompt, stored encrypted in Android Keystore).
 - Payer starts a pay sequence; if connected mode is active, sessions bind to registered devices via YouPI HMAC flow.
-- Observed credits from Notification Access auto-prefix confirmation sheets for matching part amounts.
+- Keep observed credits separate from payer confirmations.
 - Merchant sees live session state via SSE; queue engine promotes next part automatically.
 - After sequence completes, session transitions to `OBSERVED_SUCCESS` or `RECONCILED` (merchant-confirmed).
 - If connected mode is off, all flows revert to the existing offline behaviour.

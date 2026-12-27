@@ -239,6 +239,38 @@ class GatewayClient(private val activity: MainActivity) {
         request(requestId, "POST", "/api/v1/order/${token.trim()}/claim", body, needsKey = false)
     }
 
+    // Separate credentials for the phone's optional short-lived internet links.
+    // Keep the origin and key together so changing the URL cannot forward a saved key.
+    private fun relayConfig() = runCatching {
+        JSONObject(secrets.get("internet_checkout"))
+    }.getOrNull()
+
+    @JavascriptInterface
+    fun internetOrigin(): String = relayConfig()?.optString("origin").orEmpty()
+
+    @JavascriptInterface
+    fun internetForget() = secrets.remove("internet_checkout")
+
+    @JavascriptInterface
+    fun internetPair(requestId: String, origin: String, key: String) {
+        if (!Regex("https://[a-z0-9-]+[.][a-z0-9-]+[.]workers[.]dev").matches(origin) ||
+            !Regex("[a-f0-9]{64}").matches(key)) return fail(requestId, "Check the Worker address and setup key")
+        val config = JSONObject().put("origin", origin).put("key", key)
+        request(requestId, "POST", "/pair", JSONObject(), true, config)
+    }
+
+    @JavascriptInterface
+    fun internetCall(requestId: String, origin: String, action: String, payload: String) {
+        val config = relayConfig()
+        if (config == null || config.optString("origin") != origin)
+            return fail(requestId, "Connect the original internet host")
+        if (action !in listOf("publish", "sync", "close") || payload.length > 8192)
+            return fail(requestId, "Invalid link request")
+        val body = runCatching { JSONObject(payload) }.getOrNull()
+            ?: return fail(requestId, "Invalid request")
+        request(requestId, "POST", "/$action", body, true, config)
+    }
+
     // ─── Transport ────────────────────────────────────────────────
 
     private fun request(
@@ -247,10 +279,11 @@ class GatewayClient(private val activity: MainActivity) {
         path: String,
         body: JSONObject?,
         needsKey: Boolean,
+        relay: JSONObject? = null,
     ) {
         if (requestId.isBlank() || requestId.length > 80) return
-        val base = prefs.gatewayUrl
-        val key = secrets.get(KEY_API_KEY)
+        val base = relay?.getString("origin") ?: prefs.gatewayUrl
+        val key = relay?.getString("key") ?: secrets.get(KEY_API_KEY)
 
         if (!isValidBaseUrl(base)) return fail(requestId, "Connected mode is not set up")
         if (needsKey && key.isBlank()) return fail(requestId, "Merchant key is missing — reconnect")
@@ -297,6 +330,12 @@ class GatewayClient(private val activity: MainActivity) {
                 }.orEmpty()
 
                 val ok = status in 200..299
+                if (ok && relay != null && path == "/pair") {
+                    if (JSONObject(text).optString("protocol") != "splitpay-1")
+                        return@execute fail(requestId, "This is not a SplitPay host")
+                    if (!secrets.put("internet_checkout", relay.toString()))
+                        return@execute fail(requestId, "Could not save the setup key securely")
+                }
                 publish(requestId, ok, status, text)
             } catch (e: Exception) {
                 // Never include the key or URL query in the message.

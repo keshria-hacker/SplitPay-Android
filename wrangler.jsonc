@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "splitpay-checkout",
+  "main": "relay/worker.mjs",
+  "compatibility_date": "2025-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "BILLS", "class_name": "Bill" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bill"] }],
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.txt"], "fallthrough": true }]
+}

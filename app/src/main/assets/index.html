@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#F6F6F5" media="(prefers-color-scheme:light)">
 <meta name="theme-color" content="#101010" media="(prefers-color-scheme:dark)">
 <title>SplitPay</title>
@@ -89,20 +89,20 @@
     <div class="logo-ic" aria-hidden="true">
       <svg class="icn" style="display:inline-block;width:34px;height:34px;"><use href="#ic-logo"/></svg>
     </div>
-    SplitPay
+    <span>SplitPay</span>
   </div>
-  <div style="display:flex;gap:8px;align-items:center;">
+  <div class="toolbar">
     <button class="theme-btn" id="dash-btn" onclick="openDashboard()" aria-label="Open dashboard: payment and receive history" title="Dashboard">
-      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-dash"/></svg>
+      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-dash"/></svg><span>History</span>
     </button>
     <button class="theme-btn" id="settings-btn" onclick="openSettings()" aria-label="Open settings: default UPI app and preferences" title="Settings">
-      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-gear"/></svg>
+      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-gear"/></svg><span>Settings</span>
     </button>
-    <button class="theme-btn" id="about-btn" onclick="openAbout()" aria-label="About SplitPay" title="About">
-      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-info"/></svg>
+    <button class="theme-btn" id="about-btn" onclick="openAbout()" aria-label="Help and about SplitPay" title="Help">
+      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-info"/></svg><span>Help</span>
     </button>
     <button class="theme-btn" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle theme" title="Toggle theme">
-      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-moon"/></svg>
+      <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-moon"/></svg><span>Theme</span>
     </button>
   </div>
 </header>
@@ -630,32 +630,21 @@
 
   </div>
 
+  <div id="latest-credit" class="m-hint" role="status" hidden></div>
+  <button class="btn btn-ghost btn-full" id="today-link" onclick="openDashboard()">Today’s totals</button>
+  <details id="merchant-tools" class="card m-details" ontoggle="if(this.open) checkNotificationAccess()">
+    <summary>Wi-Fi, bank alerts &amp; order storage</summary>
+    <div id="receive-access" class="m-hint"></div>
   <div class="card host-box" id="host-box" style="display:none;">
     <div class="ch host-title">Share on Wi-Fi</div>
     <p class="m-hint host-msg" id="host-msg" aria-live="polite"></p>
     <button class="btn btn-pri btn-full" type="button" id="host-toggle" aria-pressed="false" onclick="hostToggle()">Start Wi-Fi sharing</button>
   </div>
 
-  <div class="card">
-    <div class="ch">
-      <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-dash"/></svg>
-      Today
-      <span class="ch-tag" id="mh-refreshed">—</span>
-    </div>
-    <div class="m-strip" id="mh-totals">
-      <div class="m-stat"><div class="m-stat-v" id="mh-claimed">—</div><div class="m-stat-l">Claimed</div></div>
-      <div class="m-stat"><div class="m-stat-v" id="mh-observed">—</div><div class="m-stat-l">Reported</div></div>
-      <div class="m-stat"><div class="m-stat-v" id="mh-reconciled">—</div><div class="m-stat-l">Reconciled</div></div>
-    </div>
-    <button class="btn btn-ghost btn-sm btn-full" onclick="gwLoadHomeTotals(true)" style="margin-top:10px;">
-      Refresh today
-    </button>
-  </div>
-
   <details class="card m-details" id="gw-card">
     <summary>Order storage <span class="ch-tag">Advanced</span></summary>
     <p class="m-hint" style="margin-top:8px;">
-      Orders stay on this phone by default. Connect your own server only if
+      Orders stay on this phone by default. Connect your own server for remote browser links or if
       several devices need to manage the same orders.
     </p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -684,6 +673,7 @@
       </div>
     </div>
     <p class="m-hint" id="gw-msg" aria-live="polite" style="margin-top:10px;"></p>
+  </details>
   </details>
 
 </div>
@@ -744,14 +734,25 @@
     <div class="qr-name" id="gq-name">Payment request</div>
     <div id="gq-total"></div>
     <div class="qr-sub"  id="gq-sub"></div>
+    <div id="net-panel" hidden>
+      <button class="btn btn-pri btn-full" id="net-share" onclick="InternetCheckout.share()">Set up internet link</button>
+      <p class="m-hint" id="net-info" role="status"></p>
+      <button class="btn btn-ghost btn-full" id="net-stop" onclick="InternetCheckout.stop()" hidden>Close internet link</button>
+
+    </div>
     <div class="qrbox" id="gq-code">
       <canvas id="gq-canvas" role="img" aria-label="Payment request QR code"></canvas>
     </div>
     <p class="qr-note" id="gq-note"></p>
+    <div id="gq-send" hidden>
+      <button class="btn btn-pri btn-full" type="button" onclick="shareOrderImage()">Share QR image</button>
+      <p class="m-hint">Works across networks. Ask the customer to save the image and open SplitPay → Pay → Choose image. Send privately. Saved copies still work after cancellation.</p>
+    </div>
+    <p class="m-hint" id="order-alert" role="status" hidden></p>
     <p class="m-hint" id="gq-observed" aria-live="polite"></p>
     <button type="button" class="btn btn-ghost btn-full" id="gq-host-start" style="display:none;" onclick="gwStartSharing()">Start Wi-Fi sharing</button>
     <div class="gq-host-link" id="gq-host-link" style="display:none;">
-      <p class="m-hint">Customers on this Wi-Fi can open this order in a browser. Share only with your customer.</p>
+      <p class="m-hint" id="gq-link-help">Customers on this Wi-Fi can open this order in a browser. Share only with your customer.</p>
       <button type="button" class="btn btn-pri btn-full" id="gq-host-url">Share order link</button>
       <button type="button" class="btn btn-ghost btn-full" id="gq-host-copy">Copy link</button>
     </div>
@@ -963,6 +964,23 @@
       </button>
     </div>
     <div class="dash-panel" id="dash-recv-panel" role="tabpanel" style="display:none;">
+      <button class="btn btn-pri btn-full" onclick="closeDashboard(false); setAppMode('receive'); gwOpenOrders()">Review orders</button>
+  <div class="card" id="daily-summary">
+    <div class="ch">
+      Today
+      <span class="ch-tag" id="mh-refreshed">—</span>
+    </div>
+    <div class="m-strip" id="mh-totals">
+      <div class="m-stat"><div class="m-stat-v" id="mh-claimed">—</div><div class="m-stat-l">Claimed</div></div>
+      <div class="m-stat"><div class="m-stat-v" id="mh-observed">—</div><div class="m-stat-l">Reported</div></div>
+      <div class="m-stat"><div class="m-stat-v" id="mh-reconciled">—</div><div class="m-stat-l">Reconciled</div></div>
+    </div>
+    <button class="btn btn-ghost btn-sm btn-full" onclick="gwLoadHomeTotals(true)" style="margin-top:10px;">
+      Refresh today
+    </button>
+  </div>
+
+      <h3 class="section-heading">Business QR history</h3>
       <div class="dash-stats" id="dash-recv-stats"></div>
       <div class="dash-list" id="dash-recv-list" role="list"></div>
       <button class="btn btn-ghost btn-full btn-sm" id="dash-recv-share" style="display:none;margin-top:6px;" onclick="dashShareRecv()">
@@ -972,7 +990,7 @@
         <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-trash"/></svg> Clear receive history
       </button>
     </div>
-    <p class="dash-note">Stored only on this device — nothing here is uploaded anywhere. Deleting a record can't be undone.</p>
+    <p class="dash-note">Payment and business QR history stays on this device. Deleting a record is permanent.</p>
   </div>
 </div>
 
@@ -988,15 +1006,42 @@
 
   <div class="settings-body">
 
+    <div class="set-card">
+      <div class="set-card-title">Appearance</div>
+      <div class="theme-options" role="group" aria-label="Appearance">
+        <button onclick="applyTheme('system')" data-choice="system">System</button>
+        <button onclick="applyTheme('light')" data-choice="light">Light</button>
+        <button onclick="applyTheme('dark')" data-choice="dark">Dark</button>
+      </div>
+    </div>
+      <details id="net-setup" class="set-card" hidden>
+        <summary>Internet hosting <span class="ch-tag">Optional</span></summary>
+        <p id="net-status" role="status"></p>
+        <div id="net-pair">
+          <p>Send private browser links to customers on other networks. Use your own Cloudflare account. Free plans have limits. You can set this up from a phone.</p>
+          <ol>
+            <li>Open <a href="https://dash.cloudflare.com/">Cloudflare</a> → Workers &amp; Pages. Import your <a href="https://github.com/keshria-hacker/SplitPay-Android/tree/development">SplitPay fork</a>. Select the development branch with <code>wrangler.jsonc</code>. Use the repository root, no build command and <code>npx wrangler deploy</code>.</li>
+            <li>Copy a new key below. In the Worker’s Settings, add a secret named <code>SPLITPAY_KEY</code>, paste your key and deploy. Keep this key private.</li>
+            <li>Paste the Worker address below and connect once. If already set up, use the existing key.</li>
+          </ol>
+          <button class="btn btn-ghost btn-full" onclick="InternetCheckout.generateKey()">Create &amp; copy private key</button>
+          <label for="net-url">Worker address</label>
+          <input type="url" id="net-url" placeholder="https://shop.example.workers.dev" autocomplete="off" spellcheck="false">
+          <label for="net-key">Private setup key</label>
+          <input type="password" id="net-key" autocomplete="off" maxlength="64">
+          <button class="btn btn-pri btn-full" id="net-connect" onclick="InternetCheckout.pair()">Connect host</button>
+        </div>
+        <button class="btn btn-ghost btn-full" id="net-disconnect" onclick="InternetCheckout.forget()" hidden>Disconnect host</button>
+      </details>
+
     <!-- ── DEFAULT UPI APP ─────────────────────────────────────── -->
     <div class="set-card">
       <div class="set-card-title">
         <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-send"/></svg>
-        UPI App for Payments
+        Payment app
       </div>
       <p class="set-card-sub">
-        Choose which UPI app opens when you pay. Picking a default avoids the
-        “possible fraud” warning some UPI apps show for third-party apps.
+        Choose where to approve each part. Always check the recipient, amount and any warning before entering your PIN.
       </p>
       <div id="upi-app-list" role="radiogroup" aria-label="Default UPI app"></div>
     </div>
@@ -1063,7 +1108,7 @@
         </div>
         <div class="about-hero-title">SplitPay</div>
         <div class="about-hero-tag">One bill, clear payment steps.</div>
-        <div class="about-version-chip">Version 1.1.0 · Built for India</div>
+        <div class="about-version-chip">Version 1.3.2 · Built for India</div>
       </div>
 
       <div class="about-section">
@@ -1150,6 +1195,15 @@
 
     <!-- ── HOW IT WORKS TAB ──────────────────────────────────────── -->
     <div class="about-panel" id="ap-how" role="tabpanel" style="display:none;">
+      <h2 class="section-heading">Take a payment</h2>
+      <div class="set-card guide">
+        <p><b>At the counter</b> · Open Receive, add your UPI IDs and tap Done. Enter the bill, add an invoice number and tap Create order QR. For a reusable sign, use Business QR instead.</p>
+        <p><b>By message</b> · Share QR image works without hosting. The customer saves the picture and opens Pay → Choose image in SplitPay. Other UPI apps may see only the first account. Anyone with the image can read the note and account details.</p>
+        <p><b>Browser checkout</b> · On the same trusted Wi-Fi, start sharing on the order and send the link. For different networks, open Settings → Internet hosting. Connect your own Cloudflare Worker once, then use Share internet link. Your customer has 30 minutes. Reopen Orders to collect reports within 24 hours. Close the link to stop new requests.</p>
+        <p><b>Before delivery</b> · Open Orders and compare each part with the bank credit. Alerts and customer reports can be wrong. An image alone sends no updates. For a pending transfer, check the bank before retrying.</p>
+        <details id="offline-doc"><summary>Read the full README offline</summary><pre></pre></details>
+      </div>
+      <h2 class="section-heading">Pay a bill</h2>
       <div class="how-steps">
 
         <div class="how-step">
@@ -1322,7 +1376,7 @@
 
         <details class="faq-item">
           <summary class="faq-q">Are the MDR savings exact?</summary>
-          <div class="faq-a">No — they are estimates. SplitPay applies 0.4% above ₹2,000, capped at ₹300, to show what a merchant would otherwise pay. The saving belongs to the merchant, not the payer, and the actual rule is set by NPCI/RBI and can change.</div>
+          <div class="faq-a">No. Standard bank-account UPI can already have zero MDR. The calculator models a hypothetical 0.4% fee above ₹2,000 capped at ₹300. Check your provider’s terms. Splitting does not guarantee savings.</div>
         </details>
 
         <details class="faq-item">
@@ -1337,7 +1391,7 @@
 
         <details class="faq-item">
           <summary class="faq-q">Can I use SplitPay without an internet connection?</summary>
-          <div class="faq-a">Yes — everything except the optional Check for updates button in About works offline. That button asks GitHub for the latest release; no payment data is sent. UPI links are handed to your UPI app through Android intents, not over the network.</div>
+          <div class="faq-a">You can plan payments and create local QRs offline. Transfers generally need network access. Internet links, connected gateways and checking for updates need internet access.</div>
         </details>
 
         <details class="faq-item">
@@ -1356,8 +1410,8 @@
         </details>
 
         <details class="faq-item">
-          <summary class="faq-q">What does Auto-Verify actually do?</summary>
-          <div class="faq-a">With Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps on the device. It shows observed credits in Receive mode and can auto-confirm a matching part while you pay. It works offline, can miss or misfire, and is never a substitute for checking your bank statement.</div>
+          <summary class="faq-q">How do bank alerts work?</summary>
+          <div class="faq-a">With Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps on the device. It shows observed credits in Receive mode and never confirms an outgoing transfer. It works offline, can miss or misfire, and is never a substitute for checking your bank statement.</div>
         </details>
 
       </div>
@@ -1380,7 +1434,7 @@
           <div class="pi-icon ok"><svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg></div>
           <div class="pi-body">
             <div class="pi-title">No server by default</div>
-            <div class="pi-desc">SplitPay has no SplitPay-operated server, API, or account. Outbound requests happen only when you choose them: the optional update check in About, and order hosting against a gateway you configure. Hosting on your own Wi-Fi stays on the local network. Payment logic and all app data otherwise stay on your phone.</div>
+            <div class="pi-desc">Phone orders stay local by default. Sharing an internet link sends the business name, UPI destinations, amounts and part status to your Worker. Anyone with the link can view and report parts until it closes. Connected gateways and update checks also use the network.</div>
           </div>
         </div>
 
@@ -1432,7 +1486,7 @@
         </div>
         <div>
           <div style="font-weight:700;font-size:0.9rem;">SplitPay</div>
-          <div style="font-size:0.78rem;color:var(--ink3);margin-top:2px;">Version 1.1.0 · Made in India 🇮🇳</div>
+          <div style="font-size:0.78rem;color:var(--ink3);margin-top:2px;">Version 1.3.2 · Made in India 🇮🇳</div>
           <div style="font-size:0.74rem;color:var(--ink3);margin-top:6px;font-style:italic;">Not affiliated with NPCI, RBI, or any bank.</div>
         </div>
       </div>
@@ -1444,17 +1498,15 @@
       <div class="about-section">
         <div class="about-section-head">Check for Updates</div>
         <div class="about-disclaimer" style="margin-top: 16px;">
-          <span id="update-status" aria-live="polite">Tap below to check GitHub for the latest release.</span>
+          <span id="update-status" aria-live="polite">Download the latest APK from GitHub or check which version is available.</span>
         </div>
         <div style="margin-top: 24px; text-align: center;">
-          <button class="btn btn-pri btn-full" id="check-update-btn" onclick="checkForUpdates()">
+          <a class="btn btn-pri btn-full" id="update-download-btn"
+             href="https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk" onclick="downloadLatest(event)">Download latest APK</a>
+          <button class="btn btn-ghost btn-full" id="check-update-btn" onclick="checkForUpdates()" style="margin-top:12px;">
             <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-refresh"/></svg>
-            Check for latest
+            Check latest version
           </button>
-          <a class="btn btn-ghost btn-full update-download-btn" id="update-download-btn"
-             href="#" target="_blank" rel="noopener" onclick="downloadLatest(event)" style="display:none;">
-            Download latest version
-          </a>
         </div>
       </div>
     </div>
@@ -1485,6 +1537,7 @@
 <script src="js/merchant.js"></script>
 <script src="js/gateway.js"></script>
 <script src="js/host.js"></script>
+<script src="js/internet.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/settings.js"></script>
   <script src="js/about.js"></script>
@@ -1496,7 +1549,7 @@
 (function boot() {
   try {
     const t = Storage.theme;
-    if (t && t !== 'system') document.documentElement.setAttribute('data-theme', t);
+    applyTheme(t, false);
     const tc = document.getElementById('turbo-chk');
     if (tc) tc.checked = Storage.turboDefault;
     // WS-3: reopen an interrupted run as a locked plan with a resume banner.
