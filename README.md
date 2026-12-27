@@ -2,6 +2,10 @@
 
 # SplitPay — Android App
 
+### [⬇ Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)
+
+Android 7.0 and newer · Beta · Direct download from GitHub
+
 SplitPay is a free Android app for splitting UPI payments and receiving them across up to 12 UPI IDs. Orders live on the merchant’s phone by default. A laptop, cloud account and separate server installation are optional.
 
 **[GitHub releases](https://github.com/keshria-hacker/SplitPay-Android/releases) · [User guide](APP.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md)**
@@ -133,15 +137,13 @@ See [server/README.md](server/README.md) for the API, [server/docs/SELF-HOST.md]
 
 > 🚧 **Beta build** — expect rough edges. Please test with small amounts first.
 
-1. [![Download APK](https://img.shields.io/badge/Download-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/keshria-hacker/SplitPay-Android/releases/latest)
-
-   *or* Grab the latest APK from the [Releases](../../releases) page,
-
-   *or* build it yourself (see [Build Instructions](#-build-instructions)).
-
-2. Allow "Install from unknown sources" for your browser/file manager if prompted.
-
+1. Tap **[Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)**. On Redmi, open the download notification or **Files → Downloads → SplitPay.apk**.
+2. Review the Android installation prompt and tap **Install**. If prompted, allow installation for the browser or file manager you used. You can turn that permission off afterwards.
 3. Make sure at least one UPI app (GPay / PhonePe / Paytm / BHIM) is installed.
+
+**Upgrading from an older beta?** Version 1.3.2 introduces the signed release app. Older debug builds keep their own orders and history. Keep the old app installed until you have saved the records you need.
+
+[Release notes and checksums](https://github.com/keshria-hacker/SplitPay-Android/releases/latest) · [Build from source](#-build-instructions)
 
 ---
 
