@@ -44,6 +44,10 @@ For a component map and data flow see [Architecture](ARCHITECTURE.md).
 
 ### Receive mode
 
+For a remote bill, create an order on this phone and tap **Share QR image**. The payer saves it, opens **Pay → Choose image** and checks all destinations before authorising each transfer. The picture cannot send reports or be revoked. After the first report the app hides the full-bill QR. Use **Orders** to check remaining amounts.
+
+For browser checkout on different networks, connect a reachable HTTPS gateway under **Receive → Wi-Fi, bank alerts & order storage → Order storage** before creating the request. Share the order link privately. Check **History → Receive history** for daily totals and **Review orders** for individual bills.
+
 - Store a business name and up to **12 UPI IDs** on the device.
 - Add accounts by typing, pasting several at once, or scanning an existing QR.
 - Reorder accounts so any one is the **primary** account.
@@ -54,7 +58,7 @@ For a component map and data flow see [Architecture](ARCHITECTURE.md).
 
 ### Dashboard
 
-- **Pay history** — the last 50 completed runs, including partial and failed ones, with per-part status, destination account and MDR saved.
+- **Pay history** — the last 50 completed runs, including partial and failed ones, with per-part status, destination account and an example fee difference.
 - **Receive history** — the last 30 merchant QRs *generated* on this device. This is a creation log, not proof of payment.
 - Search by name, UPI ID, note or amount; share a plain-text summary; delete one record with **Undo**; clear a whole tab after confirmation.
 
@@ -70,7 +74,7 @@ For a component map and data flow see [Architecture](ARCHITECTURE.md).
 When Notification Access is granted, a native `NotificationListenerService` watches notifications from a fixed allow-list of UPI apps, banks and messaging apps. It looks for credit wording, extracts the amount, UTR and sender VPA, de-duplicates repeats within 60 seconds, and forwards the result to the web layer.
 
 - In **Receive** mode, observed credits appear in a live card on the QR screen (the list is in memory only).
-- In **Pay** mode, if a part of exactly that amount is awaiting confirmation, the app auto-confirms it.
+- Incoming credits never confirm an outgoing transfer. For an open Receive order only a unique pending amount can be reported by the listener. Equal parts require manual review.
 - This is a convenience, not bank-grade verification: it can miss a payment, misread an amount, or fire on an unrelated credit.
 - The allow-list lives in `ALLOWED_PACKAGES` (`service/PaymentNotificationService.kt`): known UPI apps, major Indian bank apps and the default SMS apps. Notifications from any other app are ignored. Notification Access is off until the user grants it, and can be revoked in Android settings at any time.
 
@@ -206,7 +210,7 @@ With **this phone** as host there is no shared server, so a payer's confirmation
 
 ##### Host on this phone (same Wi-Fi)
 
-- **Receive → Start Wi-Fi sharing** starts the Android listener on port 8787. Open a request and tap **Share payment link** or **Copy link**. Send that order-specific link only to the customer. Stop sharing from Receive or the service notification. If the Wi-Fi address changes, restart sharing and send the new link.
+- **Receive → Wi-Fi, bank alerts & order storage → Start Wi-Fi sharing** starts the Android listener on port 8787. Open a request and tap **Share payment link** or **Copy link**. Send that order-specific link only to the customer. Stop sharing from Receive or the service notification. If the Wi-Fi address changes, restart sharing and send the new link.
 - The payer page (`/o/<token>`) is plain HTML + CSS with no JavaScript, a strict CSP, `no-store` caching and framing refused — the same design as the gateway's payer page. It lists the parts, offers a `Pay ₹X` UPI button per unpaid part and a claim form; after submitting, a banner confirms the report or explains the error.
 - Reports are alerts. A reconciled part is not offered and cannot be claimed; a UTR already on another part is refused (`REFERENCE_ALREADY_USED`); a repeat report that adds nothing is silent.
 - Cross-site form posts are refused (`Origin`/`Sec-Fetch-Site`), request lines and form bodies are size-capped, and the order registry is bounded (newest 50 in `SharedPreferences` under `lanOrders`).

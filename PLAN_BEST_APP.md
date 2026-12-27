@@ -900,9 +900,7 @@ dispute < 2%.
    the default; offer a hosted "one order at a time" trial later, jurisdiction-dependent.
 2. **Who may create orders?** Today any merchant key holder. Should a second staff member
    share the key? Recommendation: Phase 3 adds read-only staff links; keys stay single-owner.
-3. **Should L2 auto-advance the confirm sheet?** Current behaviour auto-confirms in pay mode
-   on a matching notification. Recommendation: keep, but show "Seen on your phone — still
-   verify" and never auto-finish the run.
+3. **Resolved in 1.3.1.** Incoming credit alerts never confirm an outgoing payment.
 4. **Hindi first or English first?** Recommendation: English UI, Hindi trust sentences, both
    reviewed by a native speaker before release.
 5. **Is ₹10,000 still the right cap?** It keeps runs short (≤ 6 parts). Raising it increases

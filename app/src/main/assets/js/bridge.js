@@ -296,7 +296,7 @@
       playPaymentChime();
       if ('speechSynthesis' in window) {
         try {
-          const u = new SpeechSynthesisUtterance('Received ' + amount + ' rupees');
+          const u = new SpeechSynthesisUtterance('Bank alert for ' + amount + ' rupees');
           u.rate = 1.0;
           window.speechSynthesis.speak(u);
         } catch (_) {}
@@ -311,7 +311,7 @@
         if (typeof haptic === 'function') haptic('heavy');
         announcePayment(amount);
         if (typeof toast === 'function') {
-          toast('₹' + Number(amount).toLocaleString('en-IN') + ' received' + (utr ? ' (UTR: ' + utr + ')' : ''));
+          toast('₹' + Number(amount).toLocaleString('en-IN') + ' bank alert · Check your bank' + (utr ? ' (UTR: ' + utr + ')' : ''));
         }
 
         // 1. If in Receive Mode (merchant), record in live received list
@@ -319,36 +319,11 @@
           onMerchantPaymentObserved(amount, utr, sender);
         }
 
-        // 1b. Connected mode: attach the UTR to a matching payer part, or
-        // report the credit on the merchant's open order. This is an alert
-        // only; the gateway never treats it as settlement.
+        // Incoming credits cannot confirm a transfer sent by this phone.
         if (typeof Gateway !== 'undefined' && typeof Gateway.observedCredit === 'function') {
           Gateway.observedCredit(amount, utr);
         }
 
-        // 2. If in Payer Mode and awaiting a payment matching this amount, auto-confirm!
-        //
-        // FIX: manual mode never moves S.cur — the payer taps a row (say
-        // part 3) while S.cur still points at part 1. Matching against S.cur
-        // here marked the wrong part paid and ran the auto confirm, so a
-        // credit for part 3 confirmed part 1 and pushed the sequence on.
-        // The part being attempted is S.mPendingIdx in manual mode only.
-        if (typeof S !== 'undefined' && S.running && S.awaiting) {
-          const manual = S.mode === 'manual';
-          const idx = manual ? S.mPendingIdx : S.cur;
-          const amt = (idx >= 0 && S.splits) ? S.splits[idx] : 0;
-          if (idx >= 0 && amt && Math.abs(amt - amount) < 0.01) {
-            S.awaiting = false;
-            S.paymentStatus[idx] = 'paid';
-            if (manual) {
-              // Re-point at the tapped row; doManualConfirm() consumes it.
-              S.mPendingIdx = idx;
-              if (typeof doManualConfirm === 'function') doManualConfirm(true);
-            } else if (typeof doAutoConfirm === 'function') {
-              doAutoConfirm(true);
-            }
-          }
-        }
       } catch (e) {
         console.error('onPaymentReceived error', e);
       }

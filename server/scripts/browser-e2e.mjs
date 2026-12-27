@@ -449,6 +449,25 @@ try {
     assert.deepEqual(result, { matches: true, dimensions: [1600, 1200], repaints: 0 });
   });
 
+  await step('a private QR image carries the exact request and equal credits remain unassigned', async () => {
+    const result = await cdp.eval(`(async () => {
+      const order = Gateway.merchantOrder();
+      let png = '';
+      const bridge = window.AndroidBridge;
+      try {
+        window.AndroidBridge = { shareImage: data => { png = data; } };
+        document.querySelector('#gq-send button').click();
+        Gateway.observedCredit(1500, '123456789012');
+        await Promise.resolve();
+        return {
+          image: !!png && 'data:image/png;base64,' + png === document.getElementById('gq-canvas').toDataURL(),
+          pending: LocalHost.get(order.id).parts.every(p => p.status === 'PENDING'),
+        };
+      } finally { window.AndroidBridge = bridge; }
+    })()`);
+    assert.deepEqual(result, { image: true, pending: true });
+  });
+
   await step('the phone-hosted order runs its own slot and reports a part', async () => {
     const local = await cdp.eval(`(async () => {
       gwOpenOrders();
@@ -466,6 +485,7 @@ try {
       return {
         id,
         active,
+        qrHidden: document.getElementById('gq-send').hidden && !document.getElementById('gq-canvas').width,
         status1: fresh.parts[0].status,
         reported: fresh.observedPaise,
         reconciled: fresh.reconciledPaise,
@@ -473,6 +493,7 @@ try {
       };
     })()`);
     assert.match(local.active, /Active/);
+    assert.equal(local.qrHidden, true);
     assert.equal(local.status1, 'OBSERVED');
     assert.equal(local.reported, 150000);
     assert.equal(local.reconciled, 0, 'an alert never reconciles');

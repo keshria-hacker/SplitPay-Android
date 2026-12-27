@@ -69,6 +69,7 @@ function makeHarness({ connected = true, dom = {} } = {}) {
 
   const sandbox = {
     console,
+    URL,
     setTimeout,
     clearTimeout,
     setInterval,
@@ -414,4 +415,24 @@ test('the merchant key is handed to native storage and never kept in JS', () => 
   assert.deepEqual(Object.keys(cfg).sort(), ['connected', 'merchantId', 'url']);
   assert.equal(JSON.stringify(cfg).includes('b'.repeat(32)), false);
   assert.ok(sandbox);
+});
+
+test('an HTTPS gateway shares the private payer URL without a LAN host', () => {
+  const { Gateway, dom, sandbox } = slotsHarness();
+  const shared = [];
+  sandbox.AndroidBridge = { shareText: text => shared.push(text) };
+  dom['gq-host-link'] = { style: {} };
+  dom['gq-host-url'] = {};
+  dom['gq-send'] = {};
+  Gateway.renderOrderList([ORDER]);
+  Gateway.gwOpenOrder(ORDER.id);
+  try {
+    assert.equal(dom['gq-send'].hidden, true);
+    assert.equal(dom['gq-host-link'].style.display, '');
+    dom['gq-host-url'].onclick();
+    assert.equal(shared[0].split('\n').pop(), 'https://pay.example.com/o/' + TOKEN);
+    assert.doesNotMatch(shared[0], /Wi-Fi/);
+  } finally {
+    Gateway.gwNewOrder();
+  }
 });

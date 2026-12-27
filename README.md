@@ -10,8 +10,22 @@ SplitPay is a free Android app for splitting UPI payments and receiving them acr
 
 1. Open **Receive**, enter your business name if desired, add a UPI ID and tap **Done**. Add more accounts under **Edit**.
 2. Enter the amount and tap **Create order QR**. A SplitPay customer scans it to review the assigned accounts. **Business QR** creates a reusable code without a fixed amount.
-3. For a customer without SplitPay, connect both phones to the same trusted Wi-Fi. Tap **Start Wi-Fi sharing** on the order, then **Share payment link**. Stop sharing when finished.
-4. Verify credits in the bank statement before handing over goods. A customer report is an alert. The app cannot guarantee settlement or fee savings.
+3. For a customer elsewhere, tap **Share QR image**. They save the PNG and open **SplitPay → Pay → Choose image**. Check the amount and recipients together before paying. The picture carries the entire plan and needs no public host.
+4. For a customer without SplitPay, connect both phones to the same trusted Wi-Fi. Tap **Start Wi-Fi sharing** on the order, then **Share payment link**. Stop sharing when finished.
+5. Verify credits in the bank statement before handing over goods. A customer report is an alert. The app cannot guarantee settlement or fee savings.
+
+### Which request should I send?
+
+| Situation | Action | What comes back |
+|---|---|---|
+| Counter sign for repeat customers | **Business QR** | A reusable code. Ordinary UPI apps may see only the primary ID. |
+| Customer on mobile data or another network | **Share QR image** from a new phone order | No automatic status from the picture. Check credits in your bank, then review **Orders**. |
+| Customer on your trusted Wi-Fi | **Start Wi-Fi sharing → Share payment link** | The browser can send a report to the phone. |
+| Browser checkout across networks | Connect a [self-hosted gateway](server/docs/SELF-HOST.md) with a reachable HTTPS address before creating the order, then **Share payment link** | The order screen polls the gateway for reports. Hosting and connectivity may cost money. |
+
+Share requests privately. The image includes the note and account details. Saved copies survive cancellation. Stop using the original image after any payment. Verify pending parts before asking someone to retry. A phone on mobile data does not automatically have a public web address.
+
+**History** opens the current mode’s records. **Settings** controls appearance and the payment app. **Help → How it works** includes this README offline. **Theme** switches light and dark. Use **Settings → System** to follow Android again.
 
 > [!WARNING]
 > ### 🚧 Beta Version — Under Active Development
@@ -73,11 +87,11 @@ For a deeper walkthrough of the payment flow, the internals and the hard limits,
 - Any ordinary UPI app scanning that QR pays only the **first (primary)** account — it's a completely standard `upi://pay?...` link with one extra, harmless query parameter.
 - A SplitPay payer scanning it sees every account and can spread their split across them, with a balanced default assignment and per-part manual override.
 - The merchant's business name and account list are saved on-device so the QR doesn't need regenerating each time.
-- **Bank alerts (optional)** — with Android Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps, shows observed credits on the Receive screen and can pre-confirm a matching part in Pay mode. It is best-effort and never replaces the bank statement.
+- **Bank alerts (optional)** — with Android Notification Access granted, SplitPay reads credit notifications from an allow-list of UPI apps, banks and SMS apps, shows observed credits on the Receive screen and never confirms outgoing payments. It is best-effort and never replaces the bank statement.
 
 #### Order hosting (no server needed by default)
 - **This phone** is the default host. **Receive → Create order QR** creates payment requests entirely in the app: the amount is split into ≤ ₹1,999 parts and spread across your saved accounts, and the QR carries the whole plan (`spq`). A SplitPay payer reads that plan **offline** — parts and accounts are read-only, because those are the transactions the merchant will check. Other UPI apps still just pay the primary account.
-- **Reports and reconciliation stay on the phone.** A bank alert picked up by the on-device listener, or **Report payment** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
+- **Reports and reconciliation stay on the phone.** A bank alert matching a unique amount in the open order, or **Report payment** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
 - **Orders** lists the requests kept on this device with today's **Claimed / Reported / Reconciled** totals, and each order shows its parts, UTRs and statement matching.
 - **Wi-Fi sharing** lets a customer open a payment request without installing SplitPay. No computer or account is needed.
 
@@ -93,8 +107,8 @@ For a deeper walkthrough of the payment flow, the internals and the hard limits,
 - Slots are optional. To use them: open a request under **Receive → Orders**, tap **Start slot** on a part (5-minute countdown), then **Customer paid** when they say they've paid (30-second confirmation window) or **Cancel** to free the account. A part assigned to a busy account waits as **Queued** and starts by itself. See [Using payment slots](APP.md#using-payment-slots) for the full walkthrough.
 - Neither host holds money or claims settlement by itself.
 
-**Dashboard** (top-bar button):
-- **Pay history** — one record per finished run (complete, partial or failed) with per-part status, the account each part went to, and the estimated MDR saved
+**History** opens the dashboard and daily totals.
+- **Pay history** — one record per finished run (complete, partial or failed) with per-part status, the account each part went to, and an illustrative fee difference
 - **Repeat** — rebuilds a fresh payment from any past record (payee, amount, note)
 - **Receive history** — a log of the merchant QRs generated on this device. It records that a QR was *created*, not that anyone paid it. Payment requests are tracked separately under **Receive → Orders**
 - **Search, share, clear** — filter either list by name/UPI ID/note/amount, share it as a plain-text summary, or delete a single record with **Undo**
@@ -212,7 +226,7 @@ Add a business name and up to 12 UPI IDs (typed, pasted several at once, or scan
 
 Two tabs over the on-device history — nothing is uploaded, and clearing a record only edits `localStorage`:
 
-- **Pay history** — one record per finished run (complete, partial or failed), with per-part status, the account each part went to, and the estimated MDR saved.
+- **Pay history** — one record per finished run (complete, partial or failed), with per-part status, the account each part went to, and an illustrative fee difference.
 - **Receive history** — a log of every merchant QR *generated* on this device. The app has no backend, so it cannot show whether a payer actually scanned or paid one; it is a creation log, not proof of receipt.
 - **Repeat** — re-opens a past pay run prefilled with the same payee, amount and note, landing on the Amount screen ready to continue.
 - **Share** — exports the visible history as a plain-text summary through the native share sheet (or WhatsApp / Web Share as a fallback).
@@ -484,7 +498,7 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Property | Value |
 |----------|-------|
 | Release stage | **Beta — under active development** |
-| App version | 1.3.0 (versionCode 4) |
+| App version | 1.3.1 (versionCode 5) |
 | Min Android | 7.0 (API 24) |
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
@@ -501,6 +515,13 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 A short record of notable fixes and behaviour changes, newest first. The
 full history is in `git log`; this section exists so the cross-references
 elsewhere in these docs have somewhere to point.
+
+### SplitPay BETA v1.3.1 (development build 5)
+
+- Share a phone order as an image or send a connected gateway’s HTTPS payer link.
+- Review daily totals in **History → Receive history**. Find bank alerts and order storage under **Receive → Wi-Fi, bank alerts & order storage**.
+- Incoming credits cannot confirm outgoing payments. Repeated amounts need review. The phone hides the full-bill QR once a part is reported.
+- Android WebView zoom is disabled. The offline guide is bundled during the Android build.
 
 ### SplitPay BETA v1.3.0 (development build 4)
 
@@ -655,7 +676,7 @@ elsewhere in these docs have somewhere to point.
 
 - 🚧 **SplitPay is a BETA release and is still under development.** It may contain bugs, incomplete features, or behaviour that changes between versions. Use it at your own risk and start with small amounts.
 - SplitPay is an independent, community project. It is **not affiliated with, endorsed by, or sponsored by NPCI, UPI, Google Pay, PhonePe, Paytm, BHIM, or any bank.** All product names are trademarks of their respective owners.
-- MDR rules, thresholds, and caps (including the 0.4% figure and ₹300 cap shown in the savings calculator) are set by regulators and change over time. The numbers in the app are **estimates for illustration**, not financial or legal advice — please verify against current NPCI / RBI circulars.
+- The calculator uses a hypothetical 0.4% rate and ₹300 cap. Standard bank-account UPI may already carry zero MDR. Check your provider’s terms. Splitting does not guarantee savings.
 - Splitting one payment into several means several separate UPI transactions. Bank limits, failed/pending parts, and merchant-side handling are outside this app's control. **Always verify each part in your UPI app's history.**
 - A multi-account merchant QR is only as trustworthy as the accounts the merchant put into it — SplitPay validates UPI ID *format*, not account *ownership*, the same way it can't for a plain single-account UPI QR today.
 - The software is provided "as is", without warranty of any kind. See [LICENSE](LICENSE).

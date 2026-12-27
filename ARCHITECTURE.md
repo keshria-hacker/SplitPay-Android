@@ -7,7 +7,7 @@ SplitPay runs on the merchant’s Android phone. A customer can scan a SplitPay 
 | Merchant need | Where the order lives | Customer access |
 |---|---|---|
 | Reusable business QR | Saved merchant profile, no order | SplitPay distributes parts. Ordinary UPI scanners see the primary ID. |
-| Fixed amount | Phone order book | SplitPay reads the complete plan from the QR. |
+| Fixed amount | Phone order book | SplitPay reads the complete plan from a camera scan or a shared PNG on any network. |
 | Browser on the same trusted Wi-Fi | Phone order book plus Android HTTP listener | Private order link served from port 8787 |
 | Shared order book across devices | Optional Node gateway and SQLite | HTTPS gateway and order token |
 
@@ -18,6 +18,14 @@ SplitPay runs on the merchant’s Android phone. A customer can scan a SplitPay 
 3. On the payer’s phone, [camera.js](app/src/main/assets/js/camera.js) decodes the request. The payer reviews the plan and approves each transfer in an external UPI app. A QR contains instructions, never proof of payment.
 4. For browser access the merchant turns on Wi-Fi sharing. [host.js](app/src/main/assets/js/host.js) calls the native [HostBridge](app/src/main/kotlin/com/splitpay/app/host/HostBridge.kt). [LanHost](app/src/main/kotlin/com/splitpay/app/host/LanHost.kt) keeps a bounded copy of shared orders in Android preferences. It serves a script-free page and accepts customer reports. The WebView drains the event queue by order ID and part number.
 5. A report sets an observation. Only matching bank evidence reconciles a part. A cancelled request hides its QR and revokes the hosted page’s payment actions. Previously copied offline QR images cannot be remotely revoked.
+
+## Sharing and credit evidence
+
+The WebView reuses its rendered order canvas for the Android share sheet. A local QR contains a snapshot of the complete plan. It is hidden after any part leaves PENDING. A connected gateway instead shares an HTTPS `/o/<token>` URL with no merchant key. Treat both as private. A delayed refresh is discarded if the open order changed.
+
+The notification bridge keeps up to five recent alerts in memory. An incoming credit never sets outgoing payment status or supplies its reference. Only a unique amount on the visible merchant order can generate an automatic report. Amounts can coincide across orders, so the merchant still needs statement evidence.
+
+The Android build bundles the repository README as a generated asset. Help loads it as plain text on demand.
 
 ## Lifetime and resources
 

@@ -16,13 +16,12 @@ function openAbout() {
   modal.classList.add('show');
   document.body.style.overflow = 'hidden';
 
-  // Default to "about" tab
-  aboutTab('about');
+  aboutTab('how');
   updateSavingsCalc();
 
-  // Focus first tab button for keyboard nav
+  // Focus selected tab button for keyboard nav
   requestAnimationFrame(() => {
-    const firstTab = modal.querySelector('.at');
+    const firstTab = modal.querySelector('.at.on');
     if (firstTab) firstTab.focus();
   });
 
@@ -237,3 +236,16 @@ function downloadLatest(event) {
     window.AndroidBridge.checkForUpdates(url);
   }
 }
+
+document.getElementById('offline-doc').addEventListener('toggle', async function () {
+  const output = this.querySelector('pre');
+  if (!this.open || output.dataset.loaded) return;
+  try {
+    const response = await fetch('README.md');
+    if (!response.ok) throw new Error();
+    output.textContent = await response.text();
+    output.dataset.loaded = '1';
+  } catch (_) {
+    output.textContent = 'The full README is bundled with the Android app.';
+  }
+});

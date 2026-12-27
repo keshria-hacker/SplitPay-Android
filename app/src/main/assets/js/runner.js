@@ -670,7 +670,7 @@ function doAutoConfirm(ok) {
   // Connected-mode orders: tell the gateway this part was paid. The
   // gateway records an OBSERVED alert, never settlement.
   if (ok && typeof Gateway !== 'undefined') {
-    Gateway.reportPart(i + 1, Gateway.utrFor(i + 1), S.evidence[i]);
+    Gateway.reportPart(i + 1, '', S.evidence[i]);
   }
 
   if (!ok) {
@@ -791,7 +791,7 @@ function doManualConfirm(ok) {
   EventBus.emit(EV.PAY_PART_DONE, { idx: i, amount: S.splits[i], success: ok });
 
   if (ok && typeof Gateway !== 'undefined') {
-    Gateway.reportPart(i + 1, Gateway.utrFor(i + 1), S.evidence[i]);
+    Gateway.reportPart(i + 1, '', S.evidence[i]);
   }
 
   const item   = $('mi' + i);

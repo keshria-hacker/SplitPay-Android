@@ -106,7 +106,7 @@ test('a cancelled or failed return never records evidence', () => {
   assert.equal(S.evidence[0], null);
 });
 
-test('a manual-mode credit confirms the tapped row, not part 1', () => {
+test('a credit cannot confirm an outgoing transfer even on the tapped row', () => {
   const { sandbox, S } = makeHarness();
   const confirmed = [];
   sandbox.doAutoConfirm = () => confirmed.push('auto');
@@ -124,8 +124,9 @@ test('a manual-mode credit confirms the tapped row, not part 1', () => {
 
   sandbox.window.onPaymentReceived(500, '123456789012', 'HDFC', 'com.hdfc');
 
-  assert.deepEqual(confirmed, ['manual'], 'only the manual path may confirm a manual part');
-  assert.equal(S.paymentStatus[2], 'paid');
+  assert.deepEqual(confirmed, []);
+  assert.equal(S.awaiting, true);
+  assert.equal(S.paymentStatus[2], 'pending');
   assert.equal(S.paymentStatus[0], 'pending', 'part 1 was never being paid');
   assert.equal(S.mPendingIdx, 2, 'doManualConfirm() reads the tapped row');
 });
@@ -154,4 +155,15 @@ test('a stale attempt id is ignored, reference and all', () => {
 
   assert.equal(S.evidence[0], null);
   assert.equal(S.awaiting, true, 'the live attempt still waits for its own result');
+});
+
+test('an incoming credit cannot advance an automatic outgoing payment', () => {
+  const { sandbox, S } = makeHarness();
+  let advanced = false;
+  sandbox.doAutoConfirm = () => { advanced = true; };
+  sandbox.window.onPaymentReceived(500, '123456789012', 'HDFC', 'com.hdfc');
+  assert.equal(advanced, false);
+  assert.equal(S.awaiting, true);
+  assert.equal(S.paymentStatus[0], 'pending');
+  assert.equal(S.evidence[0], null);
 });

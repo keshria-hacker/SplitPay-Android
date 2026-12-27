@@ -4,7 +4,7 @@
 
 ## Android version targets
 
-The current development build is **1.3.0** (code **4**). The following milestones are proposals. Release each only after its exit tests pass. Increment the Android build code for every distributed build, including patches. The optional gateway and OpenAPI contract have independent versions.
+The current development build is **1.3.1** (code **5**). The following milestones are proposals. Release each only after its exit tests pass. Increment the Android build code for every distributed build, including patches. The optional gateway and OpenAPI contract have independent versions.
 
 | Target | Phase | Main deliverable |
 |---|---|---|

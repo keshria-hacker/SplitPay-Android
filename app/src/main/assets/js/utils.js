@@ -132,9 +132,17 @@ function toggleTheme() {
   const current = root.getAttribute('data-theme') ||
     (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const next = current === 'dark' ? 'light' : 'dark';
-  root.setAttribute('data-theme', next);
-  // Persist the choice — without this the picked theme only lasted for
-  // the current session and reverted on next launch/reload, since boot()
-  // in index.html restores from Storage.theme, which this never wrote to.
-  try { Storage.theme = next; } catch (_) {}
+  applyTheme(next);
+}
+
+function applyTheme(choice, persist = true) {
+  const root = document.documentElement;
+  if (choice === 'system') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', choice);
+  if (persist) Storage.theme = choice;
+  document.querySelectorAll('[data-choice]').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.choice === choice)));
+  const dark = choice === 'dark' || (choice === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  $('theme-btn').querySelector('use').setAttribute('href', dark ? '#ic-sun' : '#ic-moon');
+  $('theme-btn').setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
 }
