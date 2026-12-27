@@ -446,7 +446,7 @@ npm run e2e:browser   # app UI + console in headless Chrome over CDP
 npm run e2e:visual    # screenshot comparison against scripts/visual-baselines/
 ```
 
-Android unit test: `bash gradlew testDebugUnitTest` (covers UPI response parsing). The browser and visual checks skip when no Chrome/Edge is found; set `CHROME_PATH` to point at one. The committed visual baselines come from the Ubuntu CI runner. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Android unit test: `bash gradlew testDebugUnitTest` (covers UPI response parsing). The browser and visual checks skip when no Chrome/Edge is found; set `CHROME_PATH` to point at one. The Linux visual checks require `fonts-dejavu-core`. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ---
 

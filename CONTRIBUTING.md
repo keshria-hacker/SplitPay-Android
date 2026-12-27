@@ -148,10 +148,12 @@ npm run e2e:visual    # screenshots vs scripts/visual-baselines/*.png
 The browser and visual scripts skip when no Chrome/Edge is installed; set
 `CHROME_PATH` to point at one. `npm run e2e:visual -- --update` accepts new
 baselines — review the generated PNGs, do not update them just to make a red
-check green. The committed baselines are rendered by the Ubuntu CI runner (run
-the Gateway workflow with `update_baselines: true` and commit the artifact), so
-a local visual run on Windows or macOS may report differences that are only
-font rendering. There is **no DOM/browser test suite for the app's web layer**
+check green. On Linux install `fonts-dejavu-core`. The visual runner uses
+`server/scripts/visual-fonts.conf` only for its Chromium process and normalizes
+generated order IDs and UTC timestamps in the captured view. Review all four
+screens after a deliberate design change. Run the comparison again without
+`--update`. The Gateway workflow also supports `update_baselines: true` for
+Ubuntu renders. Other operating systems can differ in font rendering. There is **no DOM/browser test suite for the app's web layer**
 beyond these browser checks, but the gateway's suite does load the app's pure
 JS in a Node `vm` to check cross-contract behaviour (`server/test/app-contract.test.js`
 for `upiqr.js` + `gateway.js`, `server/test/app-host.test.js` for `host.js`
