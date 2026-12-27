@@ -1,3 +1,5 @@
+![SplitPay](docs/banner.svg)
+
 # SplitPay — Android App
 
 SplitPay is a free Android app for splitting UPI payments and receiving them across up to 12 UPI IDs. Orders live on the merchant’s phone by default. A laptop, cloud account and separate server installation are optional.
