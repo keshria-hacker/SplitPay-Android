@@ -33,6 +33,7 @@ SplitPay is a free Android app for splitting UPI payments and receiving them acr
 | [server/docs/SELF-HOST.md](server/docs/SELF-HOST.md) | Quick start on a PC or Android phone (Termux), Wi-Fi links, backups |
 | [server/docs/DEPLOYMENT.md](server/docs/DEPLOYMENT.md) | Docker, TLS, systemd, backup/restore, upgrades, troubleshooting |
 | [server/openapi.yaml](server/openapi.yaml) | Machine-readable API contract (tested against the routes) |
+| [GATEWAY_ROADMAP.md](GATEWAY_ROADMAP.md) | Phone-first gateway comparison, delivery phases and release tests |
 | [PLAN_BEST_APP.md](PLAN_BEST_APP.md) | Product roadmap and what is shipped or open |
 | [PLAN_PAY_RECEIVE.md](PLAN_PAY_RECEIVE.md) | Original pay + receive design (historical) |
 | [LICENSE](LICENSE) | MIT license |
@@ -483,7 +484,7 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Property | Value |
 |----------|-------|
 | Release stage | **Beta — under active development** |
-| App version | 1.1.0 (versionCode 3) |
+| App version | 1.3.0 (versionCode 4) |
 | Min Android | 7.0 (API 24) |
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
@@ -500,6 +501,13 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 A short record of notable fixes and behaviour changes, newest first. The
 full history is in `git log`; this section exists so the cross-references
 elsewhere in these docs have somewhere to point.
+
+### SplitPay BETA v1.3.0 (development build 4)
+
+- Pay and Receive now use monochrome light and dark themes. Returning merchants can create a request without repeating account setup.
+- Share an order from the Android phone on trusted Wi-Fi. Cancelled requests hide payment controls.
+- Large gallery photos use a smaller scan buffer. Order refreshes reuse the existing QR.
+- Planned GitHub tag: `SplitPay-BETA-v1.3.0`. The historical `SplitPay-BETA-v1.2` tag remains unchanged.
 
 ### Group bills, daily close and self-host setup
 

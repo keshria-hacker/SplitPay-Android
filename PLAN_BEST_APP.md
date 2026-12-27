@@ -1,5 +1,7 @@
 # SplitPay — The Best-Version Plan
 
+> For the next gateway milestones and release tests, start with the [phone-first gateway roadmap](GATEWAY_ROADMAP.md).
+
 > The Android host, one-tap order sharing, compact returning-merchant profile and monochrome interface are implemented. Remaining validation includes camera permission changes, background timeouts and two physical phones on Wi-Fi. See [current architecture](ARCHITECTURE.md).
 
 > **Scope.** How to take SplitPay from "a clever splitter with an optional gateway" to the
