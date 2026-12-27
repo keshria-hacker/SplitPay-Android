@@ -1,14 +1,23 @@
 openapi: 3.0.3
 info:
   title: SplitPay Gateway API
-  version: 1.1.0
-  summary: Merchant/customer order backend for SplitPay.
+  version: 1.2.0
+  summary: Merchant/customer order and group-bill backend for SplitPay.
   description: |
-    A self-hosted coordination record for split UPI orders.
+    A self-hosted coordination record for split UPI orders and group bills.
 
     **Nothing here moves money.** A payer claim or a merchant's bank-notification
     alert marks a part OBSERVED (an alert). Only a statement line matched by the
     merchant moves a part to RECONCILED.
+
+    A group bill is one merchant request split between named participants. Each
+    participant share is an ordinary order underneath (its own token, parts and
+    payer page), so every order route applies to it. Reconcile a group bill as a
+    whole with `/api/v1/group-bills/{groupId}/reconcile`. Daily-close totals and
+    the accountant CSV cover orders created in an inclusive IST date range.
+
+    Every `/api/` route can also answer `429` with `Retry-After` when the per-IP
+    rate limit is hit.
 
     Amounts are integer paise (`amountPaise`) plus a two-decimal string
     (`amount`, e.g. `"1666.00"`). Orders are whole rupees, parts are ₹1–₹1,999,
@@ -20,7 +29,11 @@ info:
       * Payer routes — only the order token taken from the QR
 
     The operator console lives at `/admin` (token login, session cookie, CSRF)
-    and is not part of this JSON API.
+    and is not part of this JSON API. The payer page `GET /o/:token`, its form
+    targets `/o/:token/claim` and `/o/:token/session`, and `/o/static/receipt.css`
+    are server-rendered HTML and are not part of this JSON API either; that page
+    is the only payer-facing way to mark a payment session paid. Its own per-IP
+    limiters answer `429` with `Retry-After` too.
 servers:
   - url: https://gateway.example.com
     description: Your gateway. The Android app refuses non-HTTPS URLs.
@@ -133,7 +146,7 @@ paths:
   /api/v1/merchant/webhook:
     put:
       tags: [merchant]
-      summary: Set the webhook URL
+      summary: Set the webhook URL, and optionally rotate the signing secret
       security:
         - MerchantKey: []
       requestBody:
@@ -144,13 +157,27 @@ paths:
               type: object
               properties:
                 url: { type: string, format: uri, example: https://shop.example.com/splitpay-hook }
+                rotateSecret:
+                  type: boolean
+                  description: >-
+                    Mint a new signing secret. The old one stops signing at once;
+                    the new value is returned once as `webhookSecret` on the 200.
+              example:
+                url: https://shop.example.com/splitpay-hook
+                rotateSecret: true
       responses:
         '200':
-          description: Updated profile
+          description: Updated profile; carries `webhookSecret` only when the secret was rotated
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MerchantProfile'
+                allOf:
+                  - $ref: '#/components/schemas/MerchantProfile'
+                  - type: object
+                    properties:
+                      webhookSecret:
+                        type: string
+                        description: Present only on a response to `rotateSecret: true`.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -599,6 +626,246 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /api/v1/group-bills:
+    post:
+      tags: [merchant]
+      summary: Create a group bill (one bill, several people paying shares)
+      description: |
+        Splits one merchant bill between 2–20 named participants. Each share
+        becomes an ordinary order with its own token, parts ≤ ₹1,999 and payer
+        page (`participant.publicPath`). Shares can be equal (default), custom
+        whole-rupee amounts that add up to the total, or weighted integer
+        shares. `merchantGroupId` is idempotent per merchant for identical
+        amount and participants; changed terms are `409`.
+      security:
+        - MerchantKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [participants]
+              properties:
+                amountRupees: { type: string, example: '1200' }
+                amountPaise: { type: integer, example: 120000 }
+                note: { type: string, maxLength: 100 }
+                merchantGroupId: { type: string, maxLength: 64, example: TABLE-12 }
+                participants:
+                  type: array
+                  minItems: 2
+                  maxItems: 20
+                  description: |
+                    Names (strings) split equally. Objects may carry `shareRupees`
+                    or `sharePaise` on every participant, or a positive integer
+                    `weight` on every participant; do not mix modes.
+                  items:
+                    oneOf:
+                      - type: string
+                      - type: object
+                        properties:
+                          name: { type: string, maxLength: 40 }
+                          shareRupees: { type: string, example: '700' }
+                          sharePaise: { type: integer, example: 70000 }
+                          weight: { type: integer, minimum: 1, maximum: 10000 }
+      responses:
+        '201':
+          description: Group bill created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupBill'
+        '200':
+          description: Existing group bill for that merchantGroupId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupBill'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [merchant]
+      summary: List recent group bills
+      security:
+        - MerchantKey: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groupBills:
+                    type: array
+                    items: { $ref: '#/components/schemas/GroupBill' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/group-bills/{groupId}:
+    get:
+      tags: [merchant]
+      summary: One group bill with participants, links and parts
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/GroupId'
+      responses:
+        '200':
+          description: The group bill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupBill'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/group-bills/{groupId}/cancel:
+    post:
+      tags: [merchant]
+      summary: Cancel a group bill and every participant share
+      description: |
+        Cancels all child orders and closes their open payment sessions. Refused
+        after any part is reconciled (`ALREADY_RECONCILED`). Idempotent once
+        cancelled. Individual share orders cannot be cancelled on their own
+        (`GROUP_BILL_ORDER`).
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/GroupId'
+      responses:
+        '200':
+          description: Cancelled group bill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupBill'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/group-bills/{groupId}/reconcile:
+    post:
+      tags: [merchant]
+      summary: Match one bank statement across every participant share
+      description: |
+        Send `entries` or a `csv` file (≤ 256 KB). A part reconciles only when
+        exactly one open part across the whole group matches its amount (and
+        account, if given); a UTR already recorded on a claim breaks an
+        equal-amount tie. Ambiguous entries are returned with every candidate
+        untouched. `dryRun: true` makes identical decisions without writing.
+      security:
+        - MerchantKey: []
+      parameters:
+        - $ref: '#/components/parameters/GroupId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entries:
+                  type: array
+                  maxItems: 200
+                  items: { $ref: '#/components/schemas/StatementEntry' }
+                csv:
+                  type: string
+                  maxLength: 262144
+                  description: CSV/TSV statement text (header row required).
+                dryRun:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: Decisions and the group bill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupReconcileResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/summary:
+    get:
+      tags: [merchant]
+      summary: Daily-close totals for an inclusive IST date range
+      description: |
+        Orders are selected by creation time in Asia/Kolkata. With only `from`,
+        `to` defaults to `from`; with only `to`, `from` defaults to `to`; with
+        neither, both default to today. Ranges are capped at 366 days.
+        Cancelled orders are reported separately and excluded from money,
+        part and MDR totals. `mdrSavedPaise` is the estimate from the app's
+        rule (0.4% above ₹2,000, capped at ₹300 per order).
+      security:
+        - MerchantKey: []
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date, example: '2026-12-27' }
+        - name: to
+          in: query
+          schema: { type: string, format: date, example: '2026-12-27' }
+      responses:
+        '200':
+          description: Daily-close totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/export.csv:
+    get:
+      tags: [merchant]
+      summary: Part-level CSV for the same IST date range
+      description: |
+        One row per part, including cancelled orders, with IST date, order,
+        merchant order reference, group/participant, amount, account, statuses,
+        evidence level, UTR, references and timestamps. Cells are quoted and
+        formula-like values are prefixed with an apostrophe.
+      security:
+        - MerchantKey: []
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date, example: '2026-12-27' }
+        - name: to
+          in: query
+          schema: { type: string, format: date, example: '2026-12-27' }
+      responses:
+        '200':
+          description: CSV download
+          content:
+            text/csv:
+              schema: { type: string }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
 components:
   securitySchemes:
     MerchantKey:
@@ -618,6 +885,11 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: '^ord_[a-f0-9]{16}$' }
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^grp_[a-f0-9]{16}$' }
     OrderToken:
       name: token
       in: path
@@ -649,7 +921,17 @@ components:
       description: |
         A state conflict — `REFERENCE_ALREADY_USED`, `ALREADY_RECONCILED`,
         `ORDER_CANCELLED`, `ORDER_AMOUNT_MISMATCH`, `SESSION_EXISTS`,
-        `SESSION_NOT_ACTIVE`, `SESSION_EXPIRED`, `SESSION_CLOSED`.
+        `SESSION_NOT_ACTIVE`, `SESSION_EXPIRED`, `SESSION_CLOSED`,
+        `GROUP_BILL_ORDER`, `GROUP_AMOUNT_MISMATCH`, `GROUP_PARTICIPANTS_MISMATCH`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Per-IP rate limit hit (`code: RATE_LIMITED`)
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying
+          schema: { type: integer, example: 60 }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -728,6 +1010,15 @@ components:
         partsCount: { type: integer, example: 3 }
         partsObserved: { type: integer, example: 1 }
         partsReconciled: { type: integer, example: 0 }
+        publicPath: { type: string, description: 'Merchant view only: relative payer-page path.' }
+        group:
+          type: object
+          description: Present when this order is a participant share of a group bill.
+          properties:
+            id: { type: string, description: 'Omitted from the public payer view.' }
+            participantName: { type: string }
+            participantPosition: { type: integer }
+            participantCount: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
@@ -820,3 +1111,210 @@ components:
         candidates:
           type: array
           items: { type: integer }
+
+    GroupParticipant:
+      type: object
+      description: One person's share and its underlying order.
+      properties:
+        position: { type: integer, example: 1 }
+        name: { type: string, example: Asha }
+        sharePaise: { type: integer, example: 70000 }
+        share: { type: string, example: '700.00' }
+        orderId: { type: string, example: ord_1a2b3c4d5e6f7a8b }
+        status:
+          type: string
+          enum: [CREATED, PARTIALLY_OBSERVED, OBSERVED, RECONCILED, CANCELLED]
+        orderStatus:
+          type: string
+          enum: [CREATED, PARTIALLY_OBSERVED, OBSERVED, RECONCILED, CANCELLED]
+        partsCount: { type: integer, example: 1 }
+        partsObserved: { type: integer, example: 0 }
+        partsReconciled: { type: integer, example: 0 }
+        claimedPaise: { type: integer, example: 0 }
+        claimedAmount: { type: string, example: '0.00' }
+        observedPaise: { type: integer, example: 0 }
+        observedAmount: { type: string, example: '0.00' }
+        reconciledPaise: { type: integer, example: 0 }
+        reconciledAmount: { type: string, example: '0.00' }
+        publicPath: { type: string, example: '/o/5da779c31d3aed1bf5ac15af9caacb06' }
+        orderUri: { type: string, example: 'upi://pay?pa=primary@bank&pn=Sharma%20Traders&cu=INR&spl=…' }
+
+    GroupPart:
+      type: object
+      properties:
+        participantPosition: { type: integer, nullable: true }
+        participantName: { type: string }
+        orderId: { type: string, example: ord_1a2b3c4d5e6f7a8b }
+        partNo: { type: integer, example: 1 }
+        amountPaise: { type: integer, example: 70000 }
+        amount: { type: string, example: '700.00' }
+        accountVpa: { type: string, example: primary@bank }
+        status:
+          type: string
+          enum: [PENDING, OBSERVED, RECONCILED]
+        evidenceLevel: { type: integer, enum: [0, 1, 2, 3] }
+        utr: { type: string, nullable: true }
+        txnRef: { type: string, nullable: true }
+        claimedAt: { type: string, format: date-time, nullable: true }
+        reconciledAt: { type: string, format: date-time, nullable: true }
+
+    GroupBill:
+      type: object
+      description: |
+        A merchant bill split between named participants. The group status is
+        derived from its child orders — OBSERVED is still an alert, RECONCILED
+        means every part matched an imported statement.
+      properties:
+        id: { type: string, example: grp_1a2b3c4d5e6f7a8b }
+        merchantGroupId: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [CREATED, PARTIALLY_OBSERVED, OBSERVED, RECONCILED, CANCELLED]
+        currency: { type: string, example: INR }
+        amountPaise: { type: integer, example: 120000 }
+        amount: { type: string, example: '1200.00' }
+        note: { type: string }
+        merchant:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+        participantsCount: { type: integer, example: 2 }
+        participantsStarted: { type: integer, example: 0 }
+        participantsReported: { type: integer, example: 0 }
+        participantsReconciled: { type: integer, example: 0 }
+        partsCount: { type: integer, example: 2 }
+        partsObserved: { type: integer, example: 0 }
+        partsReconciled: { type: integer, example: 0 }
+        claimedPaise: { type: integer, example: 0 }
+        claimedAmount: { type: string, example: '0.00' }
+        observedPaise: { type: integer, example: 0 }
+        observedAmount: { type: string, example: '0.00' }
+        reconciledPaise: { type: integer, example: 0 }
+        reconciledAmount: { type: string, example: '0.00' }
+        participants:
+          type: array
+          items: { $ref: '#/components/schemas/GroupParticipant' }
+        parts:
+          type: array
+          items: { $ref: '#/components/schemas/GroupPart' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    GroupUnmatchedEntry:
+      type: object
+      properties:
+        amountPaise: { type: integer }
+        utr: { type: string, nullable: true }
+        candidates:
+          type: array
+          items:
+            type: object
+            properties:
+              orderId: { type: string }
+              partNo: { type: integer }
+              participantName: { type: string }
+
+    GroupReconcileResult:
+      type: object
+      properties:
+        group: { $ref: '#/components/schemas/GroupBill' }
+        dryRun: { type: boolean }
+        matched:
+          type: array
+          items:
+            type: object
+            properties:
+              orderId: { type: string }
+              partNo: { type: integer }
+              participantName: { type: string }
+              amountPaise: { type: integer }
+              utr: { type: string, nullable: true }
+        reconciled:
+          type: array
+          items:
+            type: object
+            properties:
+              orderId: { type: string }
+              partNo: { type: integer }
+        unmatched:
+          type: array
+          items: { $ref: '#/components/schemas/GroupUnmatchedEntry' }
+        ambiguous:
+          type: array
+          items: { $ref: '#/components/schemas/GroupUnmatchedEntry' }
+        warnings:
+          type: array
+          description: Present when a `csv` was sent; one entry per unreadable row.
+          items:
+            type: object
+            properties:
+              line: { type: integer }
+              message: { type: string }
+
+    MerchantSummary:
+      type: object
+      properties:
+        merchantId: { type: string }
+        merchantName: { type: string }
+        orders: { type: integer }
+        totalPaise: { type: integer }
+        totalAmount: { type: string }
+        claimedPaise: { type: integer }
+        claimedAmount: { type: string }
+        observedPaise: { type: integer }
+        observedAmount: { type: string }
+        reconciledPaise: { type: integer }
+        reconciledAmount: { type: string }
+        mdrSavedPaise: { type: integer }
+        mdrSavedAmount: { type: string }
+        parts: { type: integer }
+        partsObserved: { type: integer }
+        partsReconciled: { type: integer }
+        unmatchedParts: { type: integer }
+
+    Summary:
+      type: object
+      description: Daily-close totals for orders created in an inclusive IST date range.
+      properties:
+        from: { type: string, format: date, example: '2026-12-27' }
+        to: { type: string, format: date, example: '2026-12-27' }
+        timezone: { type: string, example: Asia/Kolkata }
+        generatedAt: { type: string, format: date-time }
+        merchantId: { type: string, nullable: true }
+        orders: { type: integer }
+        activeOrders: { type: integer }
+        cancelledOrders: { type: integer }
+        cancelledPaise: { type: integer }
+        cancelledAmount: { type: string }
+        totalPaise: { type: integer }
+        totalAmount: { type: string }
+        claimedPaise: { type: integer }
+        claimedAmount: { type: string }
+        observedPaise: { type: integer }
+        observedAmount: { type: string }
+        reconciledPaise: { type: integer }
+        reconciledAmount: { type: string }
+        mdrSavedPaise: { type: integer }
+        mdrSavedAmount: { type: string }
+        parts: { type: integer }
+        partsClaimed: { type: integer }
+        partsObserved: { type: integer }
+        partsReconciled: { type: integer }
+        unmatchedParts:
+          type: integer
+          description: Parts with no report yet (PENDING).
+        unreconciledParts:
+          type: integer
+          description: Parts not yet matched to a statement.
+        byStatus:
+          type: object
+          properties:
+            CREATED: { type: integer }
+            PARTIALLY_OBSERVED: { type: integer }
+            OBSERVED: { type: integer }
+            RECONCILED: { type: integer }
+            CANCELLED: { type: integer }
+        byMerchant:
+          type: array
+          items: { $ref: '#/components/schemas/MerchantSummary' }

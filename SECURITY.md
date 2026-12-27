@@ -17,28 +17,33 @@ warrants it.
 
 ## Scope
 
-This document covers the SplitPay Android app in this repository: the
+This document covers the SplitPay Android app in this repository — the
 WebView UI (`app/src/main/assets/`) and the native Kotlin shell
-(`app/src/main/kotlin/`). It does not cover any UPI app, bank, or NPCI
-infrastructure SplitPay hands payments off to — those have their own
-security processes.
+(`app/src/main/kotlin/`) — and the optional self-hosted gateway under
+`server/` together with its admin console and payer page. It does not cover
+any UPI app, bank, or NPCI infrastructure SplitPay hands payments off to —
+those have their own security processes.
 
 ## How SplitPay is built, and what that means for security
 
 **No backend, no accounts, and no payment-data network calls by default.**
-SplitPay does not talk to any SplitPay-operated server. The only outbound
-request is the explicit About → Update check to GitHub's public releases API;
-it does not include payment history, UPI IDs, amounts, or account data. All
-state — UPI history, saved amounts, theme, the merchant's saved accounts —
-lives in the WebView's `localStorage` on the device, namespaced under the `sp_`
-prefix (`app/src/main/assets/js/storage.js`). Nothing is uploaded anywhere by
-this app. `AndroidManifest.xml` sets `android:allowBackup="false"`, and
-`network_security_config.xml` disables cleartext (plain HTTP) traffic
-everywhere.
+SplitPay does not talk to any SplitPay-operated server. Outbound requests
+happen only on purpose: the explicit About → Update check to GitHub's public
+releases API (it carries no payment history, UPI IDs, amounts, or account
+data), and — only when a merchant opts in — calls to a gateway they configure
+(see below). All state — UPI history, saved amounts, theme, the merchant's
+saved accounts — lives in the WebView's `localStorage` on the device,
+namespaced under the `sp_` prefix (`app/src/main/assets/js/storage.js`).
+Nothing is uploaded anywhere by this app. `AndroidManifest.xml` sets
+`android:allowBackup="false"`, and `network_security_config.xml` disables
+cleartext (plain HTTP) traffic everywhere in the app itself.
 
-The one deliberate exception is opt-in **Connected mode** for merchants (see
-below): calls to a gateway the merchant hosts themselves, made only by native
-code over HTTPS. The offline pay/receive flow never depends on it.
+Two deliberate, opt-in features change that picture and are documented below:
+the **self-hosted gateway** (the app's hosting panel calls it **Self-hosted
+gateway**), which talks to a gateway the merchant hosts (native code, HTTPS
+only), and **Host on this phone**, which *listens* on the local Wi-Fi (plain
+HTTP, private network only). The offline pay/receive flow never depends on
+either.
 
 That "no payment-data network calls" property is enforced by what the bundled HTML/
 CSS/JS actually reference, **not** by `network_security_config.xml`
@@ -96,13 +101,15 @@ and cannot be made to emit anything other than validated UPI IDs
 regardless of what a scanned QR or pasted string contains — e.g. a
 `spx` value containing a script tag or a `javascript:` URL is simply
 dropped, not parsed as an account, because every token in `spx` goes
-through the same validity check as `pa`. The only committed automated
-test is the Kotlin-side `UpiResponseParserTest.kt`; there is still no
-committed suite for the web layer (see CONTRIBUTING.md), The gateway's own test suite now loads `upiqr.js` and
-`gateway.js` in a VM to check the order-QR contract and the payer claim path;
-the web layer still has no general DOM test suite, and `upiqr.js`'s parser
-remains the highest-value place to start if you add one, since it turns
-untrusted scanned/pasted text into data the rest of the app acts on.
+through the same validity check as `pa`. Committed tests cover the Kotlin response parser (`UpiResponseParserTest.kt`),
+the gateway suite (`cd server && npm test`) and real-browser checks
+(`npm run e2e:browser`). The gateway suite loads the app's `upiqr.js`,
+`gateway.js` and `host.js` in a VM to check the order-QR contract, the payer
+claim path and the LAN-host bridge contract (`server/test/app-contract.test.js`,
+`server/test/app-host.test.js`). There is still no general DOM unit suite for
+the web layer; `upiqr.js`'s parser remains the highest-value place to start if
+you add one, since it turns untrusted scanned/pasted text into data the rest
+of the app acts on.
 
 **The JS ↔ Kotlin bridge is a fixed, narrow API, and dialog results are
 now correctly round-tripped.** `AndroidBridge.kt` exposes a specific set
@@ -129,10 +136,10 @@ the receipt-sharing path write only to the app's own `cache/share/` or
 one file — see `res/xml/file_paths.xml`, which deliberately does not
 expose a `.` (whole external storage) path.
 
-## Connected mode (optional gateway)
+## Self-hosted gateway (optional server)
 
-Connected mode is the only feature that talks to a server, and only when a
-merchant configures it. Its security properties:
+The self-hosted gateway is the only feature that talks to a server, and only
+when a merchant configures it. Its security properties:
 
 - **The merchant key never enters the WebView.** `net/GatewayClient.kt` holds
 the key, injects it as the `X-Merchant-Key` header, and stores it encrypted
@@ -177,6 +184,18 @@ guessed. Webhook payloads carry `settlementState: NOT_RECONCILED` until then.
 against that session; login is limited to 10 attempts per IP per 15 minutes;
 the console sends a strict CSP, refuses framing, is `noindex`, and is disabled
 entirely when no token is configured. Restarting the gateway signs everyone out.
+- **Group bills keep each payer's link private.** Every participant share is
+  a separate order with its own unguessable token. `/o/<token>` shows only that
+  person's name, share and parts — never the group id, sibling names or sibling
+  tokens. Creating, cancelling or reconciling a group needs the merchant key.
+- **Daily close and CSV export are merchant-key only.** The summary and export
+  cover an inclusive IST date range (maximum 366 days). CSV cells are quoted
+  and formula-like values get a leading apostrophe, so statement text cannot
+  inject spreadsheet formulas.
+- **Self-host setup keeps the admin token out of source.** `npm run setup`
+  writes a random 256-bit token to `server/.env` once and does not overwrite an
+  existing file. Keep `.env` private and never commit it. Without
+  `SPLITPAY_ADMIN_TOKEN`, enrollment is open and `/admin` is disabled.
 - **The gateway is merchant-hosted infrastructure.** Its own hardening
 (admin token on enrollment, key hashing, rate limits, 512 KB body cap, signed
 webhooks, SQLite WAL, one process per database) is documented in
@@ -184,6 +203,36 @@ webhooks, SQLite WAL, one process per database) is documented in
 exposing enrollment, or trusting a payer's claim as proof of payment are
 operator mistakes, not things the app can fix for you. Its SQLite file is a
 financial record: back it up with `npm run backup` and protect the copies.
+
+## Host on this phone (LAN)
+
+**Host on this phone** is opt-in and off by default. When a merchant turns it
+on (Receive → Order hosting), the app runs a small HTTP server
+(`host/LanHost.kt`, port 8787) kept alive by a foreground service, and shares
+local orders at `http://<phone-ip>:8787/o/<token>` with payers on the same
+Wi-Fi. Its properties:
+
+- **LAN only, plain HTTP, by design.** The server binds the Wi-Fi address the
+  phone is on and is not reachable from the internet. The link is `http://`,
+  so anyone on the same network who learns the token can open it — treat the
+  link itself as the credential. The foreground-service notification says
+  hosting is on while it runs.
+- **Token-scoped, script-free pages.** `GET /o/<token>` renders the parts,
+  UPI links and a claim form with no JavaScript and a strict CSP
+  (`default-src 'none'; style-src 'self'`), refuses framing, and sends
+  `Cache-Control: no-store`. Only the page and its stylesheet are served — no
+  files are read from the network.
+- **Cross-site posts are refused.** A claim POST is only accepted when the
+  `Origin`/`Sec-Fetch-Site` shows same-origin; a claim can only move one part
+  to `OBSERVED` with an optional 12-digit UTR, never an amount, account,
+  `RECONCILED`, or a cancelled order.
+- **Bounded by the same rules as the gateway.** Requests are size-capped
+  (form body ≤ 8 KB, line ≤ 8 KB), a reconciled part cannot be claimed, the
+  same UTR cannot sit on two parts, and a repeat claim that adds nothing is
+  silent. Reports remain alerts: only statement reconciliation marks a part
+  `RECONCILED`.
+- **Bounded storage.** The shared order registry keeps the newest 50 orders
+  in `SharedPreferences` (`lanOrders`).
 
 ## Known limitations (not vulnerabilities, but worth knowing)
 

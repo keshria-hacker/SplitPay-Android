@@ -79,7 +79,7 @@ jobs:
         run: npm run e2e
 
   browser:
-    name: Browser end-to-end (10 checks)
+    name: Browser end-to-end (14 checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

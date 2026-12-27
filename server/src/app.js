@@ -6,6 +6,13 @@
  *   GET    /api/v1/merchant               profile + receiving accounts
  *   PUT    /api/v1/merchant/accounts      replace the receiving UPI IDs
  *   PUT    /api/v1/merchant/webhook       set the webhook URL
+ *   POST   /api/v1/group-bills            create a group bill (one bill, many payers)
+ *   GET    /api/v1/group-bills            recent group bills
+ *   GET    /api/v1/group-bills/:id        one group bill with shares and parts
+ *   POST   /api/v1/group-bills/:id/cancel cancel every share's order
+ *   POST   /api/v1/group-bills/:id/reconcile  match one statement across shares
+ *   GET    /api/v1/summary?from&to        daily-close totals (IST dates)
+ *   GET    /api/v1/export.csv?from&to     one CSV row per part for accountants
  *   POST   /api/v1/orders                 create (or replay) a split order
  *   GET    /api/v1/orders                 recent orders
  *   GET    /api/v1/orders/:id             one order
@@ -46,7 +53,15 @@ import {
   setMerchantAccounts,
   setMerchantWebhook,
 } from './orders.js';
+import {
+  cancelGroupBill,
+  createGroupBill,
+  getGroupBillForMerchant,
+  listGroupBills,
+  reconcileGroupBill,
+} from './groups.js';
 import { ValidationError } from './money.js';
+import { exportPartsCsv, reportParts, reportSummary, resolveRange } from './reports.js';
 import { MAX_CSV_BYTES, parseStatement } from './statement-parser.js';
 import { createPayerPage } from './payer-page.js';
 import {
@@ -80,11 +95,19 @@ function sendJson(res, status, body) {
   res.end(payload);
 }
 
-/** Sliding one-minute window per client IP. */
+/** Sliding one-minute window per client IP. Idle keys are evicted so a flood
+ * of distinct addresses cannot grow the map without bound. */
 function createRateLimiter({ max = 240, windowMs = 60_000 } = {}) {
   const buckets = new Map();
+  function sweep() {
+    const now = Date.now();
+    for (const [key, bucket] of buckets) {
+      if (now - bucket.start >= windowMs) buckets.delete(key);
+    }
+  }
   return function allow(key) {
     const now = Date.now();
+    if (buckets.size > 2048) sweep();
     const bucket = buckets.get(key);
     if (!bucket || now - bucket.start >= windowMs) {
       buckets.set(key, { start: now, count: 1 });
@@ -169,11 +192,14 @@ function adminAuthorized(req, adminToken) {
  * time the status or a part changes. Nothing is ever pushed that the
  * merchant could not have read with GET /api/v1/orders/:id.
  */
+const HEARTBEAT_MS = 20_000;
+
 function streamOrder(res, initial, fetcher) {
   let started = false;
   let last = initial;
   let timer = null;
   let closed = false;
+  let lastWrite = Date.now();
 
   function write(event, data) {
     if (closed) return;
@@ -188,6 +214,7 @@ function streamOrder(res, initial, fetcher) {
         'Referrer-Policy': 'no-referrer',
       });
     }
+    lastWrite = Date.now();
     res.write(`id: ${Date.now()}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
@@ -213,6 +240,12 @@ function streamOrder(res, initial, fetcher) {
     if (JSON.stringify(current) !== JSON.stringify(last)) {
       last = current;
       write('order', current);
+    } else if (Date.now() - lastWrite >= HEARTBEAT_MS) {
+      // A comment frame keeps idle proxies and browsers from dropping the
+      // connection; the 1.5 s poll above is shorter than this, so the timer
+      // rides on it rather than keeping a second interval.
+      lastWrite = Date.now();
+      res.write(': keep-alive\n\n');
     }
   }
 
@@ -228,9 +261,17 @@ function streamOrder(res, initial, fetcher) {
 export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLimitWindowMs } = {}) {
   if (!db) throw new Error('createGatewayApp requires a database');
 
+  // Every handler creates JSON errors and payer pages throw HTML ones; the
+  // logger must not inspect a response that already ended.
+  const safeLog = (req, err) => {
+    if (req && req.baseLogger) req.baseLogger(err);
+    else console.error(err);
+  };
+  const quietReq = req => Object.assign(req, { baseLogger: () => {} });
+
   const allow = createRateLimiter({ max: rateLimit, windowMs: rateLimitWindowMs });
-  const consoleApp = createAdminConsole({ db, adminToken });
-  const payerPage = createPayerPage({ db });
+  const consoleApp = createAdminConsole({ db, adminToken, onError: safeLog, wrapErrors: true });
+  const payerPage = createPayerPage({ db, onRequest: quietReq });
 
   return async function handle(req, res) {
     try {
@@ -356,6 +397,10 @@ export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLim
         || path.startsWith('/api/v1/merchant/')
         || path === '/api/v1/orders'
         || path.startsWith('/api/v1/orders/')
+        || path === '/api/v1/group-bills'
+        || path.startsWith('/api/v1/group-bills/')
+        || path === '/api/v1/summary'
+        || path === '/api/v1/export.csv'
         || path.startsWith('/api/v1/sessions/');
       if (!isMerchantRoute) {
         throw new ValidationError('Not found', 'NOT_FOUND', 404);
@@ -390,6 +435,87 @@ export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLim
           url: body.url,
           rotateSecret: body.rotateSecret === true,
         }));
+      }
+
+      // Daily close: date-ranged summary and the accountant's part-level CSV.
+      if (path === '/api/v1/summary' || path === '/api/v1/export.csv') {
+        if (method !== 'GET') {
+          res.writeHead(405, { Allow: 'GET', 'Cache-Control': 'no-store' });
+          return res.end();
+        }
+        const from = url.searchParams.get('from');
+        const to = url.searchParams.get('to');
+        if (path === '/api/v1/summary') {
+          return sendJson(res, 200, reportSummary(db, { from, to, merchantId: merchant.id }));
+        }
+        const range = resolveRange({ from, to });
+        const rows = reportParts(db, { from: range.from, to: range.to, merchantId: merchant.id });
+        const body = Buffer.from(exportPartsCsv(rows), 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Length': body.length,
+          'Cache-Control': 'no-store',
+          'Content-Disposition': `attachment; filename="splitpay-parts-${range.from}-to-${range.to}.csv"`,
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(body);
+      }
+
+      // Group bills: one bill split between named participants. Every share
+      // is an ordinary order underneath, so all existing order routes apply.
+      const groupMatch = /^\/api\/v1\/group-bills(?:\/([A-Za-z0-9_-]+)(?:\/(cancel|reconcile))?)?$/.exec(path);
+      if (groupMatch) {
+        const groupId = groupMatch[1] || '';
+        const action = groupMatch[2] || '';
+
+        if (!groupId) {
+          if (method === 'POST') {
+            const body = await readBody(req);
+            const result = createGroupBill(db, merchant.id, body);
+            return sendJson(res, result.created ? 201 : 200, result.group);
+          }
+          if (method === 'GET') {
+            return sendJson(res, 200, {
+              groupBills: listGroupBills(db, merchant.id, { limit: url.searchParams.get('limit') }),
+            });
+          }
+          res.writeHead(405, { Allow: 'GET, POST', 'Cache-Control': 'no-store' });
+          return res.end();
+        }
+
+        if (!action) {
+          if (method !== 'GET') {
+            res.writeHead(405, { Allow: 'GET', 'Cache-Control': 'no-store' });
+            return res.end();
+          }
+          return sendJson(res, 200, getGroupBillForMerchant(db, merchant.id, groupId));
+        }
+
+        if (method !== 'POST') {
+          res.writeHead(405, { Allow: 'POST', 'Cache-Control': 'no-store' });
+          return res.end();
+        }
+
+        if (action === 'cancel') {
+          return sendJson(res, 200, cancelGroupBill(db, merchant.id, groupId));
+        }
+
+        const body = await readBody(req);
+        let entries = body.entries;
+        let warnings;
+        if (body.csv != null && String(body.csv).trim() !== '') {
+          const csv = String(body.csv);
+          if (Buffer.byteLength(csv, 'utf8') > MAX_CSV_BYTES) {
+            throw new ValidationError('Statement file is larger than 256 KB', 'STATEMENT_TOO_LARGE');
+          }
+          const parsed = parseStatement(csv);
+          entries = parsed.entries;
+          warnings = parsed.warnings;
+        }
+        const reconciled = reconcileGroupBill(db, merchant.id, groupId, entries, {
+          dryRun: body.dryRun === true,
+        });
+        return sendJson(res, 200, warnings === undefined ? reconciled : { ...reconciled, warnings });
       }
 
       if (path === '/api/v1/orders') {

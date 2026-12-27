@@ -10,6 +10,7 @@
  */
 
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { createGatewayApp } from './app.js';
 import { openDatabase } from './db.js';
 import { startWebhookDispatcher } from './webhooks.js';
@@ -21,6 +22,16 @@ const dbFile = process.env.SPLITPAY_DB_FILE || 'data/splitpay_gateway.sqlite';
 const adminToken = process.env.SPLITPAY_ADMIN_TOKEN || '';
 const webhookIntervalMs = Number(process.env.SPLITPAY_WEBHOOK_INTERVAL_MS || 5000);
 const sessionSweepMs = Number(process.env.SPLITPAY_SESSION_SWEEP_MS || 5000);
+
+function lanUrls(port) {
+  const urls = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const iface of list || []) {
+      if (iface.family === 'IPv4' && !iface.internal) urls.push(`http://${iface.address}:${port}`);
+    }
+  }
+  return [...new Set(urls)];
+}
 
 const db = openDatabase(dbFile);
 const app = createGatewayApp({
@@ -45,10 +56,19 @@ const sessionTimer = setInterval(() => {
 sessionTimer.unref();
 
 server.listen(port, host, () => {
-  console.log(`[splitpay-gateway] listening on http://${host}:${port}`);
+  const local = `http://localhost:${port}`;
+  console.log(`[splitpay-gateway] listening on ${host}:${port} (this device: ${local})`);
   console.log(`[splitpay-gateway] database: ${dbFile}`);
   if (adminToken) {
-    console.log(`[splitpay-gateway] admin console: http://${host}:${port}/admin`);
+    console.log(`[splitpay-gateway] admin console: ${local}/admin`);
+    if (host === '0.0.0.0' || host === '::') {
+      for (const url of lanUrls(port)) {
+        console.log(`[splitpay-gateway] same Wi-Fi: ${url}/admin  ·  payer pages: ${url}/o/<token>`);
+      }
+    }
+    if (adminToken.length < 16 || /replace-with/i.test(adminToken)) {
+      console.warn('[splitpay-gateway] SPLITPAY_ADMIN_TOKEN looks weak or is still the template placeholder — replace it before exposing this server.');
+    }
   } else {
     console.warn('[splitpay-gateway] SPLITPAY_ADMIN_TOKEN is unset — merchant enrollment is OPEN and the admin console is disabled.');
   }

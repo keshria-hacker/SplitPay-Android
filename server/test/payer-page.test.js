@@ -145,6 +145,18 @@ test('a malformed UTR comes back as an error on the page, not a silent drop', as
   assert.equal(view.json.parts[0].status, 'PENDING', 'a rejected report writes nothing');
 });
 
+test('the UTR field carries a real 12-digit pattern, not a double-escaped one', async t => {
+  const { base } = await startGateway(t);
+  const key = await enrolledMerchant(base);
+  const order = await createOrder(base, key, '1500', 1);
+
+  const html = await (await fetch(`${base}/o/${order.token}`)).text();
+  const wanted = 'pattern="' + String.fromCharCode(92) + 'd{12}"';
+  const doubled = 'pattern="' + String.fromCharCode(92, 92) + 'd{12}"';
+  assert.ok(html.includes(wanted), 'the input pattern must be a single-backslash \\d{12}');
+  assert.equal(html.includes(doubled), false, 'no double-escaped pattern reaches the browser');
+});
+
 test('a cross-site post is refused and changes nothing', async t => {
   const { base } = await startGateway(t);
   const key = await enrolledMerchant(base);
@@ -210,4 +222,25 @@ test('the receipt stylesheet is served with its own content type, and nothing el
 
   const unknown = await fetch(`${base}/o/static/../src/db.js`);
   assert.equal(unknown.status, 404, 'the static path is a fixed allowlist, not a directory');
+});
+
+test('a rate-limited report answers 429 with Retry-After for the hour window', async t => {
+  const { base } = await startGateway(t);
+  const key = await enrolledMerchant(base);
+  const order = await createOrder(base, key, '500', 1);
+
+  let last;
+  for (let i = 0; i < 10; i++) {
+    last = await submitClaim(base, order.token, { partNo: '1' });
+    assert.notEqual(last.status, 429, `claim ${i + 1} should still be allowed`);
+  }
+  const limited = await fetch(`${base}/o/${order.token}/claim`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ partNo: '1' }).toString(),
+  });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('retry-after'), '3600', 'an hourly window says an hour');
+  assert.match(await limited.text(), /Too many reports/);
 });

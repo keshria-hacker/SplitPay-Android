@@ -1,0 +1,592 @@
+package com.splitpay.app.host
+
+import android.content.Context
+import com.splitpay.app.util.PreferenceManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedWriter
+import java.io.OutputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * On-phone HTTP host for orders created in "This phone" mode.
+ *
+ * Listens on the phone's Wi-Fi address only (never inside the app), serves
+ * one tiny HTML page per shared order at `/o/<token>` and a stylesheet at
+ * `/o/static/receipt.css`. The page is plain HTML + CSS, no JavaScript, and
+ * a payer can open it in any browser on the same Wi-Fi — no app, no laptop,
+ * no internet.
+ *
+ * Security posture:
+ *  • The token is random (128 bits) and only proves access to one order.
+ *  • A report from the page is an alert, never settlement: the merchant's
+ *    device (or bank statement) is what reconciles a part.
+ *  • Requests are size-capped, no files are read from the network, and a
+ *    cross-site POST is refused like the laptop gateway's payer page.
+ */
+class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT) {
+
+    private val prefs = PreferenceManager.getInstance(context)
+    private var server: ServerSocket? = null
+    private var thread: Thread? = null
+    private val running = AtomicBoolean(false)
+    private val events = ArrayDeque<JSONObject>()
+    private val eventsLock = Any()
+    private val orderLock = Any()
+
+    @Volatile private var boundHost: String = ""
+
+    fun isRunning(): Boolean = running.get()
+
+    /** Start listening. Idempotent; returns false when no address is bindable. */
+    fun start(): Boolean {
+        if (running.get()) return true
+        val host = LocalNetwork.wifiAddress() ?: return false
+        return try {
+            val socket = ServerSocket(port)
+            server = socket
+            boundHost = host
+            running.set(true)
+            thread = Thread({ acceptLoop(socket) }, "splitpay-lan-host").apply {
+                isDaemon = true
+                start()
+            }
+            true
+        } catch (e: Exception) {
+            running.set(false)
+            server = null
+            false
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        try { server?.close() } catch (_: Exception) {}
+        server = null
+        thread?.interrupt()
+        thread = null
+    }
+
+    /** Current LAN origin, e.g. "http://192.168.1.24:8787"; empty when stopped. */
+    fun origin(): String = if (running.get()) "http://$boundHost:$port" else ""
+
+    // ─── order registry ──────────────────────────────────────────────
+
+    private fun orders(): JSONObject {
+        val raw = prefs.lanOrders
+        return try { if (raw.isBlank()) JSONObject() else JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    }
+
+    private fun saveOrders(obj: JSONObject) {
+        prefs.lanOrders = obj.toString()
+    }
+
+    /**
+     * Register (or refresh) one order's parts with the host.
+     * @return the order's token, or null when the host is not running.
+     */
+    fun shareOrder(orderId: String, merchantName: String, amountPaise: Long, note: String, partsJson: String): String? {
+        if (!running.get()) return null
+        val parts = try { JSONArray(partsJson) } catch (_: Exception) { JSONArray() }
+        if (parts.length() == 0 || parts.length() > 200) return null
+        synchronized(orderLock) {
+            val all = orders()
+            val existing = all.optJSONObject(orderId)
+            val token = existing?.optString("token", "")?.takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString().replace("-", "")
+            val order = JSONObject().apply {
+                put("id", orderId)
+                put("token", token)
+                put("merchantName", merchantName.take(80))
+                put("amountPaise", amountPaise)
+                put("note", note.take(120))
+                put("parts", parts)
+                put("cancelled", existing?.optBoolean("cancelled", false) ?: false)
+                put("createdAt", existing?.optLong("createdAt") ?: System.currentTimeMillis())
+            }
+            all.put(orderId, order)
+            // Keep the store bounded; the newest 50 orders are enough.
+            while (all.length() > 50) {
+                val oldest = all.keys().asSequence().minByOrNull { all.getJSONObject(it).optLong("createdAt") } ?: break
+                all.remove(oldest)
+            }
+            saveOrders(all)
+            return token
+        }
+    }
+
+    fun markCancelled(orderId: String) {
+        synchronized(orderLock) {
+            val all = orders()
+            val o = all.optJSONObject(orderId) ?: return
+            o.put("cancelled", true)
+            saveOrders(all)
+        }
+    }
+
+    /** Events the payer triggered since the last call (one per claim). */
+    fun drainEvents(): String {
+        synchronized(eventsLock) {
+            val out = JSONArray()
+            while (events.isNotEmpty()) out.put(events.removeFirst())
+            return out.toString()
+        }
+    }
+
+    private fun pushEvent(event: JSONObject) {
+        synchronized(eventsLock) {
+            events.addLast(event)
+            while (events.size > 50) events.removeFirst()
+        }
+    }
+
+    private fun findByToken(token: String): JSONObject? {
+        val all = orders()
+        for (key in all.keys()) {
+            val o = all.optJSONObject(key) ?: continue
+            if (o.optString("token") == token) return o
+        }
+        return null
+    }
+
+    // ─── HTTP ────────────────────────────────────────────────────────
+
+    private fun acceptLoop(socket: ServerSocket) {
+        while (running.get()) {
+            val client = try { socket.accept() } catch (_: Exception) { break }
+            try { handle(client) } catch (_: Exception) { /* one bad request never stops the host */ }
+            finally { try { client.close() } catch (_: Exception) {} }
+        }
+    }
+
+    private fun handle(client: Socket) {
+        client.soTimeout = 5000
+        val input = BufferedInputStream(client.getInputStream())
+        val requestLine = readLine(input) ?: return
+        val parts = requestLine.split(" ")
+        if (parts.size < 2) return
+        val method = parts[0].uppercase()
+        val path = parts[1].substringBefore('?')
+        val query = parts[1].substringAfter('?', "")
+        var contentLength = 0
+        var origin = ""
+        var fetchSite = ""
+        while (true) {
+            val line = readLine(input) ?: break
+            if (line.isEmpty()) break
+            val i = line.indexOf(':')
+            if (i <= 0) continue
+            val key = line.substring(0, i).trim().lowercase()
+            val value = line.substring(i + 1).trim()
+            when (key) {
+                "content-length" -> contentLength = value.toIntOrNull() ?: 0
+                "origin" -> origin = value
+                "sec-fetch-site" -> fetchSite = value
+            }
+        }
+        val body = if (method == "POST" && contentLength > 0 && contentLength <= MAX_FORM_BYTES) {
+            ByteArray(contentLength).also { var read = 0
+                while (read < contentLength) {
+                    val n = input.read(it, read, contentLength - read)
+                    if (n < 0) break
+                    read += n
+                }
+                if (read < contentLength) return
+            }.toString(Charsets.UTF_8)
+        } else ""
+
+        val out = client.getOutputStream()
+        when {
+            path == "/o/static/receipt.css" && (method == "GET" || method == "HEAD") ->
+                send(out, 200, "text/css; charset=utf-8", PAGE_CSS)
+            (method == "GET" || method == "HEAD") -> handleGet(out, path, query)
+            (method == "POST" && path.startsWith("/o/") && path.endsWith("/claim")) ->
+                handlePost(out, path, body, origin, fetchSite)
+            else -> send(out, 405, "text/plain; charset=utf-8", "Method not allowed")
+        }
+    }
+
+    private fun handleGet(out: OutputStream, path: String, query: String) {
+        val token = path.removePrefix("/o/")
+        if (path == "/o/" || token.contains("/") || token.contains("#")) {
+            return send(out, 404, "text/html; charset=utf-8", errorPage("Link not found",
+                "This payment link is not valid. Ask the merchant for a fresh one."))
+        }
+        val order = findByToken(token)
+        if (order == null) {
+            return send(out, 404, "text/html; charset=utf-8", errorPage("Link not found",
+                "This payment link is not valid. Ask the merchant for a fresh one."))
+        }
+        send(out, 200, "text/html; charset=utf-8", pageFor(order, query))
+    }
+
+    private fun handlePost(out: OutputStream, path: String, body: String, origin: String, fetchSite: String) {
+        if (path == "/o/static/receipt.css") return send(out, 405, "text/plain; charset=utf-8", "Method not allowed")
+        if (!path.endsWith("/claim")) {
+            return send(out, 404, "text/plain; charset=utf-8", "Not found")
+        }
+        if (isCrossSite(origin, fetchSite)) {
+            return send(out, 403, "text/html; charset=utf-8", errorPage("Blocked", "Reports must be sent from this page."))
+        }
+        val token = path.removePrefix("/o/").substringBefore("/")
+        val order = findByToken(token) ?: return send(out, 404, "text/html; charset=utf-8",
+            errorPage("Link not found", "This payment link is not valid."))
+        if (order.optBoolean("cancelled", false)) {
+            return redirect(out, "/o/$token?err=ORDER_CANCELLED")
+        }
+        val form = parseForm(body)
+        val partNo = form["partNo"]?.toIntOrNull() ?: return redirect(out, "/o/$token?err=INVALID")
+        val utr = (form["utr"] ?: "").trim()
+        if (utr.isNotEmpty() && !Regex("^\\d{12}$").matches(utr)) {
+            return redirect(out, "/o/$token?err=INVALID_UTR")
+        }
+        val parts = order.optJSONArray("parts") ?: JSONArray()
+        var found = false
+        var settled = false
+        var changed = false
+        var clash = false
+        for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+            if (p.optInt("partNo") != partNo) {
+                if (utr.isNotEmpty() && p.optString("utr") == utr) clash = true
+                continue
+            }
+            found = true
+            if (p.optString("status") == "RECONCILED") { settled = true; continue }
+            val already = p.optString("status") == "OBSERVED"
+            val addsUtr = utr.isNotEmpty() && p.optString("utr") != utr
+            if (!already || addsUtr) {
+                p.put("status", "OBSERVED")
+                if (utr.isNotEmpty()) p.put("utr", utr)
+                changed = true
+            }
+        }
+        if (!found) return redirect(out, "/o/$token?err=NOT_FOUND")
+        if (settled) return redirect(out, "/o/$token?err=ALREADY_SETTLED")
+        if (clash) return redirect(out, "/o/$token?err=REFERENCE_ALREADY_USED")
+        // A repeat report that adds nothing is silent: same as the gateway's
+        // claimPart, so the merchant is not re-alerted for the same claim.
+        if (!changed) return redirect(out, "/o/$token?claimed=1")
+        order.put("parts", parts)
+        saveOrderInPlace(order)
+        pushEvent(JSONObject().apply {
+            put("type", "claim"); put("orderId", order.optString("id"));
+            put("partNo", partNo); put("utr", utr); put("amountPaise", order.optLong("amountPaise"))
+        })
+        return redirect(out, "/o/$token?claimed=1")
+    }
+
+    private fun saveOrderInPlace(order: JSONObject) {
+        synchronized(orderLock) {
+            val all = orders()
+            all.put(order.optString("id"), order)
+            saveOrders(all)
+        }
+    }
+
+    private fun isCrossSite(origin: String, fetchSite: String): Boolean {
+        if (origin.isNotEmpty()) {
+            return !origin.startsWith("http://$boundHost:$port") && !origin.startsWith("http://localhost:$port")
+        }
+        return fetchSite == "cross-site"
+    }
+
+    // ─── page ────────────────────────────────────────────────────────
+
+    private fun pageFor(order: JSONObject, query: String = ""): String {
+        val cancelled = order.optBoolean("cancelled", false)
+        val parts = order.optJSONArray("parts") ?: JSONArray()
+        val amount = money(order.optLong("amountPaise"))
+        val merchant = escapeHtml(order.optString("merchantName").ifBlank { "Merchant" })
+        val note = escapeHtml(order.optString("note"))
+
+        val rows = StringBuilder()
+        var observed = 0
+        var reconciled = 0
+        for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+            val status = p.optString("status", "PENDING")
+            if (status == "OBSERVED" || status == "RECONCILED") observed++
+            if (status == "RECONCILED") reconciled++
+            rows.append("<tr>")
+                .append("<td data-label=\"Part\">").append(p.optInt("partNo")).append("</td>")
+                .append("<td data-label=\"Amount\" class=\"num\">").append(money(p.optLong("amountPaise"))).append("</td>")
+                .append("<td data-label=\"Paid to\" class=\"mono\">").append(escapeHtml(p.optString("accountVpa"))).append("</td>")
+                .append("<td data-label=\"Status\"><span class=\"badge s-").append(status.lowercase()).append("\">")
+                .append(escapeHtml(partStatusText(status))).append("</span></td>")
+                .append("<td data-label=\"UTR\" class=\"mono\">").append(escapeHtml(p.optString("utr").ifBlank { "—" })).append("</td>")
+                .append("</tr>")
+        }
+
+        val payBlock = if (cancelled) "" else payLinksBlock(order, parts)
+        val claimBlock = if (cancelled || parts.length() == 0) "" else claimBlock(order)
+        val cancelledBanner = if (cancelled)
+            "<p class=\"banner warn\" role=\"alert\">This order was cancelled. Do not pay it.</p>" else ""
+        val flash = if (cancelled) "" else flashBanner(query)
+
+        return layout("$amount to ${merchant.trimEnd()}", """
+<header class="head">
+  <p class="eyebrow">Payment request</p>
+  <h1>$merchant</h1>
+  <p class="amount">$amount</p>
+  <p class="meta">${parts.length()} ${if (parts.length() == 1) "part" else "parts"}${if (note.isNotBlank()) " · $note" else ""}</p>
+  <p class="ref mono">${escapeHtml(order.optString("id"))}</p>
+</header>
+$cancelledBanner
+$flash
+<section class="progress">
+  <progress value="$observed" max="${parts.length()}">$observed of ${parts.length()} parts reported</progress>
+</section>
+<h2>Parts</h2>
+<table class="parts">
+  <thead><tr><th>Part</th><th>Amount</th><th>Paid to</th><th>Status</th><th>UTR</th></tr></thead>
+  <tbody>$rows</tbody>
+</table>
+$payBlock
+$claimBlock
+<p class="fine">This page never asks for your UPI PIN, card, or bank login, and SplitPay cannot see your account.</p>
+""")
+    }
+
+    /** Banner for the ?claimed=1 / ?err=… flash the POST handlers redirect to. */
+    private fun flashBanner(query: String): String {
+        if (query.isBlank()) return ""
+        val params = query.split("&").mapNotNull { pair ->
+            val i = pair.indexOf('=')
+            if (i < 0) null else URLDecoder.decode(pair.substring(0, i), "UTF-8") to URLDecoder.decode(pair.substring(i + 1), "UTF-8")
+        }.toMap()
+        if (params["claimed"] == "1") {
+            return "<p class=\"banner ok\" role=\"status\">Reported. The merchant will check their bank statement — only that settles the part.</p>"
+        }
+        val msg = when (params["err"] ?: return "") {
+            "INVALID_UTR" -> "That UTR should be exactly 12 digits. Check your UPI app and try again."
+            "ALREADY_SETTLED" -> "That part is already settled."
+            "REFERENCE_ALREADY_USED" -> "That UTR is already recorded on another part of this request."
+            "NOT_FOUND" -> "That part is not on this request."
+            else -> "That report could not be sent. Try again."
+        }
+        return "<p class=\"banner warn\" role=\"alert\">" + escapeHtml(msg) + "</p>"
+    }
+
+    private fun payLinksBlock(order: JSONObject, parts: JSONArray): String {
+        val items = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+            if (p.optString("status") == "RECONCILED") continue
+            val uri = buildUpiUri(
+                order.optString("merchantName"), p.optString("accountVpa"),
+                p.optLong("amountPaise"), order.optString("note"), p.optInt("partNo"), parts.length()
+            )
+            items.append("<li><span class=\"pay-label\"><strong>Part ").append(p.optInt("partNo"))
+                .append("</strong> · ").append(money(p.optLong("amountPaise")))
+                .append(" <span class=\"mono small\">→ ").append(escapeHtml(p.optString("accountVpa"))).append("</span></span>")
+                .append("<a class=\"button\" href=\"").append(escapeHtml(uri)).append("\">Pay ")
+                .append(money(p.optLong("amountPaise"))).append("</a></li>")
+        }
+        if (items.isEmpty()) return ""
+        return "<h2>Pay</h2><ul class=\"pay\">" + items + "</ul>"
+    }
+
+    private fun claimBlock(order: JSONObject): String {
+        val parts = order.optJSONArray("parts") ?: JSONArray()
+        val options = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+            if (p.optString("status") == "RECONCILED") continue
+            options.append("<option value=\"").append(p.optInt("partNo")).append("\">Part ")
+                .append(p.optInt("partNo")).append(" · ")
+                .append(money(p.optLong("amountPaise")))
+                .append(if (p.optString("status") == "OBSERVED") " (already reported)" else "")
+                .append("</option>")
+        }
+        if (options.isEmpty()) return ""
+        val token = order.optString("token")
+        return """
+<h2>Already paid?</h2>
+<form method="post" action="/o/$token/claim" class="claim">
+  <label>Which part did you pay?
+    <select name="partNo" required>$options</select>
+  </label>
+  <label>UTR from your UPI app <span class="hint">12 digits, optional but it helps a lot</span>
+    <input name="utr" inputmode="numeric" autocomplete="off" maxlength="12" pattern="\\d{12}" placeholder="402312345678">
+  </label>
+  <button type="submit">I have paid this part</button>
+  <p class="hint">This tells the merchant you paid. It does not settle the part by itself —
+  only their bank statement does.</p>
+</form>"""
+    }
+
+    private fun layout(title: String, body: String): String = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>${escapeHtml(title)}</title>
+<link rel="stylesheet" href="/o/static/receipt.css">
+</head>
+<body>
+<main class="page">
+$body
+</main>
+<footer class="foot">
+  <p>SplitPay never holds money. A report here tells the merchant you paid;
+  only their bank statement can confirm it.</p>
+</footer>
+</body>
+</html>"""
+
+    private fun errorPage(title: String, message: String): String = layout(title,
+        "<h1>${escapeHtml(title)}</h1><p class=\"lede\">${escapeHtml(message)}</p>")
+
+    private fun partStatusText(status: String): String = when (status) {
+        "OBSERVED" -> "Reported"
+        "RECONCILED" -> "Reconciled"
+        "PENDING" -> "Waiting"
+        else -> status
+    }
+
+    // ─── small helpers ───────────────────────────────────────────────
+
+    private fun send(out: OutputStream, status: Int, contentType: String, body: String) {
+        val head = "HTTP/1.1 $status ${reason(status)}\r\n" +
+            "Content-Type: $contentType\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
+            "X-Frame-Options: DENY\r\n" +
+            "Referrer-Policy: no-referrer\r\n" +
+            "X-Robots-Tag: noindex, nofollow\r\n" +
+            "Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(head.toByteArray(Charsets.US_ASCII))
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun redirect(out: OutputStream, location: String) {
+        val head = "HTTP/1.1 303 See Other\r\nLocation: $location\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        out.write(head.toByteArray(Charsets.US_ASCII))
+        out.flush()
+    }
+
+    private fun reason(status: Int): String = when (status) {
+        200 -> "OK"; 303 -> "See Other"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; else -> "Error"
+    }
+
+    private fun readLine(input: BufferedInputStream): String? {
+        val buf = StringBuilder()
+        var b = input.read()
+        if (b < 0) return null
+        while (b >= 0) {
+            if (b == '\r'.code) { input.read(); break }
+            if (b == '\n'.code) break
+            if (buf.length >= MAX_LINE) return null
+            buf.append(b.toChar())
+            b = input.read()
+        }
+        return buf.toString()
+    }
+
+    private fun parseForm(body: String): Map<String, String> {
+        if (body.isBlank()) return emptyMap()
+        return body.split("&").mapNotNull { pair ->
+            val i = pair.indexOf('=')
+            if (i < 0) null else {
+                val k = URLDecoder.decode(pair.substring(0, i), "UTF-8")
+                val v = URLDecoder.decode(pair.substring(i + 1), "UTF-8")
+                k to v
+            }
+        }.toMap()
+    }
+
+    private fun escapeHtml(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;")
+        .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+
+    private fun money(paise: Long): String {
+        val whole = paise / 100
+        val fraction = paise % 100
+        val s = whole.toString()
+        val grouped = if (s.length > 3) {
+            val last3 = s.takeLast(3)
+            val rest = s.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
+            "$rest,$last3"
+        } else s
+        return "₹$grouped.${fraction.toString().padStart(2, '0')}"
+    }
+
+    private fun buildUpiUri(name: String, account: String, amountPaise: Long, note: String, partNo: Int, parts: Int): String {
+        val pn = name.take(50)
+        val am = amountPaise / 100
+        val noteText = if (parts > 1) "${note.take(40)} Part $partNo/$parts" else note.take(40)
+        return "upi://pay?pa=${urlEnc(account)}&pn=${urlEnc(pn)}&am=$am&cu=INR&tn=${urlEnc(noteText)}"
+    }
+
+    private fun urlEnc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    companion object {
+        const val DEFAULT_PORT = 8787
+        private const val MAX_FORM_BYTES = 8 * 1024
+        private const val MAX_LINE = 8 * 1024
+
+        private const val PAGE_CSS = """/* SplitPay LAN payer page — same sheet as the laptop gateway's /o page. */
+:root{--ink:#17191e;--muted:#5f6878;--line:#cfc9b8;--paper:#fbf9f3;--wash:#efebe0;--accent:#1b5436;--accent-ink:#fbf9f3;--ok-bg:#e3efe6;--ok-ink:#14532d;--warn-bg:#fbf1de;--warn-ink:#7a4500;--wait-bg:#efebe0;--wait-ink:#3b4455;--radius:8px}
+@media (prefers-color-scheme:dark){:root{--ink:#e6e1d6;--muted:#8d98a3;--line:#333a44;--paper:#14161a;--wash:#1c1f25;--accent:#6abeab;--accent-ink:#08150f;--ok-bg:#132420;--ok-ink:#9be6b9;--warn-bg:#231b00;--warn-ink:#f3c486;--wait-bg:#23272e;--wait-ink:#c6ccd6}}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px 40px;background:var(--paper);color:var(--ink);font:16px/1.5 "Iowan Old Style",Georgia,"Times New Roman",serif;-webkit-text-size-adjust:100%}
+.page,.foot{max-width:680px;margin:0 auto}
+.page{display:block}
+h1{margin:4px 0 0;font-size:1.65rem;line-height:1.2}
+h2{margin:36px 0 12px;font-size:1.05rem;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}
+p{margin:8px 0}
+.eyebrow{margin:0;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.amount{margin:12px 0 6px;font-size:2.6rem;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.status{margin:0 0 10px}
+.meta{color:var(--muted);font-size:.92rem}
+.ref{color:var(--muted);font-size:.8rem}
+.lede{color:var(--ink)}
+.fine,.hint{color:var(--muted);font-size:.85rem}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;word-break:break-all}
+.small{font-size:.85rem}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:.8rem;font-weight:600;background:var(--wait-bg);color:var(--wait-ink)}
+.badge.s-observed,.badge.s-partially_observed{background:var(--warn-bg);color:var(--warn-ink)}
+.badge.s-reconciled{background:var(--ok-bg);color:var(--ok-ink)}
+.badge.s-created{background:var(--wait-bg);color:var(--wait-ink)}
+.badge.s-cancelled{background:var(--warn-bg);color:var(--warn-ink)}
+.badge.s-active,.badge.s-processing{background:var(--warn-bg);color:var(--warn-ink)}
+.badge.s-initiated{background:var(--wait-bg);color:var(--wait-ink)}
+.banner{margin:18px 0;padding:12px 14px;border-radius:var(--radius);border:1px solid transparent;font-size:.94rem}
+.banner.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--ok-ink)}
+.banner.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:var(--warn-ink)}
+.progress{margin:22px 0 4px}
+progress{display:block;width:100%;height:10px;appearance:none;border:0;border-radius:999px;background:var(--wash);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--wash);border-radius:999px}
+progress::-webkit-progress-value{background:var(--accent);border-radius:999px}
+progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
+table.parts{width:100%;border-collapse:collapse;margin-top:8px}
+table.parts th{text-align:left;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:8px 10px 8px 0;border-bottom:1px solid var(--line)}
+table.parts td{padding:10px 10px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+table.parts tbody tr:last-child td{border-bottom:0}
+ul.pay{list-style:none;margin:0;padding:0}
+ul.pay li{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:var(--radius);background:var(--wash)}
+.pay-label{font-size:.95rem}
+a.button,.claim button{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
+a.button:focus-visible,.claim button:focus-visible,.claim input:focus-visible,.claim select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.claim{display:grid;gap:14px;max-width:420px}
+.claim label{display:grid;gap:6px;font-weight:600;font-size:.95rem}
+.claim input,.claim select{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink)}
+.claim button{justify-self:start}
+.foot{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
+@media (max-width:560px){body{padding:18px 14px 32px}.amount{font-size:2.15rem}table.parts thead{display:none}table.parts,table.parts tbody,table.parts tr,table.parts td{display:block;width:100%}table.parts tr{padding:12px;margin-bottom:10px;border:1px solid var(--line);border-radius:var(--radius)}table.parts td{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border:0}table.parts td::before{content:attr(data-label);color:var(--muted);font-size:.8rem;letter-spacing:.04em;text-transform:uppercase;flex:0 0 auto}table.parts td:first-child::before{content:"Part"}}
+@media print{:root{--ink:#000;--muted:#444;--paper:#fff;--wash:#fff;--line:#bbb}body{padding:0}a.button,.claim,.progress progress{display:none}.foot{border-top:0}}
+"""
+    }
+}

@@ -281,6 +281,13 @@ try {
     method: 'POST', key: merchant.apiKey,
     body: { amountRupees: '1500', partCount: '1', note: 'Browser E2E' },
   });
+  const group = await api(base, '/api/v1/group-bills', {
+    method: 'POST', key: merchant.apiKey,
+    body: {
+      amountRupees: '1200', note: 'Browser group',
+      participants: [{ name: 'Asha', shareRupees: '700' }, { name: 'Ravi', shareRupees: '500' }],
+    },
+  });
 
   const debugPort = await freePort();
   const launched = await launchChrome(chromeBin, debugPort, join(workDir, 'chrome'));
@@ -327,24 +334,95 @@ try {
     return 'plan painted';
   });
 
-  await step('the merchant home shows today\'s totals before any gateway is set', async () => {
-    const home = await cdp.eval(`(() => {
-      gwLoadHomeTotals();
+  await step('the merchant home counts today from the phone\'s own order book', async () => {
+    const home = await cdp.eval(`(async () => {
+      await gwLoadHomeTotals(true);
       return {
         fn: typeof gwLoadHomeTotals,
+        host: Gateway.hostMode(),
         claimed: document.getElementById('mh-claimed').textContent,
         observed: document.getElementById('mh-observed').textContent,
         reconciled: document.getElementById('mh-reconciled').textContent,
         note: document.getElementById('mh-refreshed').textContent,
+        card: getComputedStyle(document.getElementById('gw-order-card')).display,
         m1: !!document.getElementById('scm1'),
       };
     })()`);
     assert.equal(home.m1, true);
     assert.equal(home.fn, 'function');
-    assert.equal(home.claimed, '−');
-    assert.equal(home.observed, '−');
-    assert.match(home.note, /connect a gateway/);
-    return 'home strip wired';
+    assert.equal(home.host, 'local', 'a fresh install hosts on this phone');
+    assert.equal(home.claimed, '₹0');
+    assert.equal(home.observed, '₹0');
+    assert.match(home.note, /updated/);
+    assert.notEqual(home.card, 'none', 'a request can be created with no server');
+    return 'local order host wired';
+  });
+
+  await step('a request created on the phone hands its plan to a payer offline', async () => {
+    const flow = await cdp.eval(`(async () => {
+      Storage.merchant = { name: 'Browser Traders', accounts: ['browser@bank', 'second@bank'] };
+      merchantInit();
+      setValue('gw-amt', '4500');
+      setValue('gw-note', 'Local order');
+      await gwCreateOrder();
+      const order = Gateway.merchantOrder();
+
+      // What a payer's phone does with the scanned code: no network at all.
+      const scanned = UpiQr.parse(order.orderUri);
+      Gateway.attachLocalOrder(scanned.localOrder, scanned);
+      return {
+        status: order.status,
+        parts: order.parts.length,
+        tag: document.getElementById('gw-order-tag').textContent,
+        splits: S.splits.slice(),
+        assign: S.assign.slice(),
+        payerTotal: S.total,
+        planId: S.order && S.order.id,
+        planParts: document.querySelectorAll('#gq-parts .macct').length,
+        scannedParts: scanned.localOrder.parts.length,
+      };
+    })()`);
+    assert.equal(flow.tag, 'this phone');
+    assert.equal(flow.status, 'CREATED');
+    assert.equal(flow.parts, 3);
+    assert.equal(flow.planParts, 3);
+    assert.deepEqual(flow.splits, [1500, 1500, 1500]);
+    assert.equal(flow.payerTotal, 4500);
+    assert.match(flow.planId, /^LO-[A-Z0-9]{4,12}$/);
+    assert.equal(flow.scannedParts, 3, 'the QR carried the whole plan');
+    assert.deepEqual(flow.assign, [0, 1, 0], 'accounts survive the QR');
+    return 'local plan round-trip';
+  });
+
+  await step('the phone-hosted order runs its own slot and reports a part', async () => {
+    const local = await cdp.eval(`(async () => {
+      gwOpenOrders();
+      await gwLoadOrders();
+      const row = document.querySelector('#ol-list .ord-row');
+      row.click();
+      const id = Gateway.merchantOrder().id;
+
+      await gwStartSlot(1);
+      const active = document.querySelector('#gq-slots .slot-row .macct-tag').textContent;
+      await gwSlotPaid(1);
+      await gwMarkPaid(1);
+
+      const fresh = LocalHost.get(id);
+      return {
+        id,
+        active,
+        status1: fresh.parts[0].status,
+        reported: fresh.observedPaise,
+        reconciled: fresh.reconciledPaise,
+        slots: document.querySelectorAll('#gq-slots .slot-row').length,
+      };
+    })()`);
+    assert.match(local.active, /Active/);
+    assert.equal(local.status1, 'OBSERVED');
+    assert.equal(local.reported, 150000);
+    assert.equal(local.reconciled, 0, 'an alert never reconciles');
+    assert.equal(local.slots, 3);
+    return 'local slots + report';
   });
 
   await step('the statement-import controls exist in the merchant sheet', async () => {
@@ -373,7 +451,8 @@ try {
       closeAbout();
       return text;
     })()`);
-    assert.match(guide, /Payment slots \(Connected mode\)/);
+    assert.match(guide, /Payment slots/);
+    assert.match(guide, /hosted on this phone by default/);
     assert.match(guide, /Queued behind the active slot/);
     assert.match(guide, /5-minute clock/);
     assert.match(guide, /only matching\s+a bank statement marks a part/i);
@@ -449,7 +528,7 @@ try {
   await step('the orders page lists the seeded order and opens it', async () => {
     await cdp.send('Page.navigate', { url: `${base}/admin/orders` });
     await cdp.waitFor('document.body.innerText.includes("Browser Traders")', 'orders table');
-    await cdp.eval(`document.querySelector('a[href^="/admin/orders/ord_"]').click()`);
+    await cdp.eval(`document.querySelector('a[href="/admin/orders/${order.json.id}"]').click()`);
     await cdp.waitFor('document.body.innerText.includes("Timeline")', 'order detail');
     const text = await cdp.eval('document.body.innerText');
     assert.match(text, /₹1500\.00/);
@@ -457,7 +536,44 @@ try {
     return 'detail rendered';
   });
 
+  await step('the group bills page lists and opens the seeded group', async () => {
+    await cdp.send('Page.navigate', { url: `${base}/admin/groups` });
+    await cdp.waitFor(`!!document.querySelector('a[href="/admin/groups/${group.json.id}"]')`, 'group list');
+    const listText = await cdp.eval('document.body.innerText');
+    assert.match(listText, /New group bill/);
+    assert.match(listText, /₹1200\.00/);
+    await cdp.eval(`document.querySelector('a[href="/admin/groups/${group.json.id}"]').click()`);
+    await cdp.waitFor('document.body.innerText.includes("Participants")', 'group detail');
+    const detail = await cdp.eval(`({
+      text: document.body.innerText,
+      links: Array.from(document.querySelectorAll('a[href^="/o/"]')).length,
+    })`);
+    assert.match(detail.text, /Asha/);
+    assert.match(detail.text, /Ravi/);
+    assert.match(detail.text, /₹700\.00/);
+    assert.match(detail.text, /₹500\.00/);
+    assert.equal(detail.links, 2, 'one private payer link per participant');
+    return 'participants + private links rendered';
+  });
+
+  await step('the daily-close report renders totals and a CSV link', async () => {
+    await cdp.send('Page.navigate', { url: `${base}/admin/reports` });
+    await cdp.waitFor('document.body.innerText.includes("Daily close")', 'reports page');
+    await cdp.waitFor('document.body.innerText.includes("By merchant")', 'report totals');
+    const report = await cdp.eval(`({
+      text: document.body.innerText,
+      csv: !!document.querySelector('a[href^="/admin/reports.csv"]'),
+    })`);
+    assert.equal(report.csv, true, 'part-level CSV link is present');
+    assert.match(report.text, /Browser Traders/);
+    assert.match(report.text, /est\. MDR avoided/i);
+    assert.match(report.text, /₹2700\.00/);
+    return 'totals + CSV link rendered';
+  });
+
   await step('a statement previews in the console UI', async () => {
+    const groupCheck = await api(base, `/api/v1/group-bills/${group.json.id}`, { key: merchant.apiKey });
+    assert.equal(groupCheck.status, 200, 'the seeded group still reads back');
     await cdp.send('Page.navigate', { url: `${base}/admin/statements?order=${order.json.id}` });
     await cdp.waitFor('document.getElementById("statement-text")', 'statement form');
     await cdp.eval(`

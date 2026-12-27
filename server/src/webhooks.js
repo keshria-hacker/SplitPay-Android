@@ -19,7 +19,7 @@ export function enqueueWebhook(db, { merchant, order, event, payload }) {
   const deliveryId = randomUUID();
   const body = JSON.stringify({
     event,
-    settlementState: event === 'order.reconciled' ? 'RECONCILED' : 'NOT_RECONCILED',
+    settlementState: event === 'order.reconciled' || event === 'group.reconciled' ? 'RECONCILED' : 'NOT_RECONCILED',
     ...payload,
     deliveryId,
     timestamp: Date.now(),

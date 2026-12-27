@@ -34,3 +34,6 @@ app/build/
 # Signing
 *.jks
 *.keystore
+
+# Local reference material (do not push)
+/YouPI-PG-main/

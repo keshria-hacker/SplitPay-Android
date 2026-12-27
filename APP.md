@@ -10,7 +10,7 @@ SplitPay is an Android UPI utility with two modes:
 | **Pay** | Anyone paying a large UPI bill | A guided sequence of small `upi://pay` transactions, each ≤ ₹1,999 |
 | **Receive** | A merchant or anyone collecting money | One QR code that encodes up to 12 UPI accounts |
 
-Everything runs on the device. There is no account, no analytics and no SplitPay-operated server; the only outbound requests are the optional "check for updates" call to GitHub in About and — only if a merchant deliberately enables Connected mode — calls to the gateway URL they configured themselves.
+Everything runs on the device. There is no account, no analytics and no SplitPay-operated server; merchant payment requests are hosted in the app itself (`local.js`). Nothing leaves the device unless you choose it: the optional "check for updates" call to GitHub in About, calls to a gateway URL you configure yourself, and the optional **Host on this phone** switch, which serves a payer page over the local Wi-Fi only (port 8787; an inbound listener on your private network, never the internet).
 
 ---
 
@@ -43,6 +43,7 @@ Consequences worth understanding before using it:
 - Confirm each part yourself after returning from the UPI app.
 - See a receipt with per-part ✓/✕, the MDR saved, and share or copy it.
 - Repeat any past payment from the Dashboard.
+- Resume or discard an interrupted run: the unfinished run is saved on the device and offered again at the next open.
 
 ### Receive mode
 
@@ -52,7 +53,7 @@ Consequences worth understanding before using it:
 - Generate **one QR** that contains every account.
 - Share the QR as a print-ready PNG poster, save it to `Pictures/SplitPay`, or copy the underlying link.
 - Optionally enable **Auto-Verify** (Android Notification Access) to detect incoming bank/UPI credit notifications and show a live list of observed credits.
-- **Connected mode (optional):** connect a self-hosted gateway (`server/`), create a server-side order for an amount, show its QR, watch reported parts live, run the gateway's **payment slots** (one attempt at a time per receiving account, with 5-minute / 30-second countdowns), and reconcile them against a real bank statement — upload the CSV/TSV export (or paste `amount UTR` lines), preview what will match, then commit. A second screen lists recent orders and today's **Claimed / Reported / Reconciled** totals. The merchant key lives in the Android Keystore; the WebView never receives it.
+- **Order hosting:** create a payment request for an amount and show its QR. By default it is hosted **on this phone** — the plan, its parts, its **payment slots** (one attempt at a time per receiving account, with 5-minute / 30-second countdowns) and statement matching all run in the app, and the QR carries the plan so the payer needs no connection. Turn on **Host on this phone** and a payer on the same Wi-Fi can also open the request in any browser at `http://<phone-ip>:8787/o/<token>` and report a part they paid (an alert, not settlement). A merchant who wants one order book across devices can instead host the optional `server/` gateway: the same screen then creates the order server-side, and adds CSV/TSV import, the `/admin` console, webhooks and a payer page. Either way a second screen lists recent orders and today's **Claimed / Reported / Reconciled** totals. The gateway console also adds **group bills** — one merchant bill split between named people, each with a private `/o/<token>` payer page that works in any browser and with the SplitPay app — plus **Reports**, an IST date-ranged daily close with a part-level CSV export. The gateway runs on a PC or on an Android phone with Termux; see [`server/docs/SELF-HOST.md`](server/docs/SELF-HOST.md).
 
 ### Dashboard
 
@@ -74,6 +75,7 @@ When Notification Access is granted, a native `NotificationListenerService` watc
 - In **Receive** mode, observed credits appear in a live card on the QR screen (the list is in memory only).
 - In **Pay** mode, if a part of exactly that amount is awaiting confirmation, the app auto-confirms it.
 - This is a convenience, not bank-grade verification: it can miss a payment, misread an amount, or fire on an unrelated credit.
+- The allow-list lives in `ALLOWED_PACKAGES` (`service/PaymentNotificationService.kt`): known UPI apps, major Indian bank apps and the default SMS apps. Notifications from any other app are ignored. Notification Access is off until the user grants it, and can be revoked in Android settings at any time.
 
 ---
 
@@ -150,6 +152,10 @@ A finite state machine (`statemachine.js`) enforces this order. Illegal jumps �
 | Cancelled / no extras | Opens the confirmation sheet with the part's amount. |
 | Nothing (user backs out) | Returning to the app also opens the confirmation sheet. |
 
+**Resuming an interrupted run**
+
+If the app closes mid-run (a crash, the system closing the WebView, or a force stop), the run is saved as a pending record (`sp_run`). The next time the Amount screen opens, a banner shows how many parts are already paid and offers **Resume** — which restores the outcomes and evidence and continues at the first unfinished part — or **Discard**. A run is never resumed automatically. Each part is reported to the gateway once; a resumed run does not re-report a part that was already reported.
+
 **QR fallback**
 
 Any part's link can be rendered as a QR (`qrcode.min.js`), copied, saved as a PNG (Android 10+), or shared through the native share sheet. This exists for cases where a UPI app refuses an intent payment to a personal VPA, notably some Paytm flows.
@@ -187,21 +193,31 @@ upi://pay?pa=<primary>&pn=<name>&cu=INR&spx=<account2>~<account3>~…
 5. Share the QR as a poster PNG (business name, QR, caption), save it to `Pictures/SplitPay`, or copy the link.
 6. If Notification Access is granted, observed credits appear in a live list while the QR screen is open.
 
-Every generated QR is logged to Receive history as a **creation** event. An offline QR has no backend behind it, so the app cannot know whether anyone scanned or paid it. Connected-mode orders are different: their reported/reconciled state lives on the gateway and is shown on the order screen.
+Every generated plain merchant QR is logged to Receive history as a **creation** event. It has no order behind it, so the app cannot know whether anyone scanned or paid it. Payment requests are different: they are tracked on their order screen, whichever host keeps them.
 
-#### Connected mode
+#### Order hosting — this phone (default), Host on this phone (Wi-Fi), or a gateway
 
-1. **Receive → Connected mode** saves the gateway URL, merchant ID and API key. The key is encrypted with the Android Keystore and used only by native code; the WebView sees `{url, merchantId, connected}`.
-2. The merchant home shows **today's Claimed / Reported / Reconciled** totals (today in the device's timezone, cached for a minute, with a **Refresh today** button) plus the business name and account editor.
-3. **Payment request → Create order QR** asks the gateway for an order: the server plans the parts (₹1–₹1,999 each, ≤ ₹10,000), assigns them across the receiving accounts and returns one QR carrying the order token.
-4. **Orders** lists recent orders (amount, time, reconciled parts, status). Opening one shows its parts with their evidence level, UTR and transaction reference, its **Payment slots**, and refreshes while it is on screen.
-5. **Reconcile from a bank statement** lives on that order screen: choose the bank's CSV/TSV export (read locally, 256 KB limit) or paste `amount UTR` lines, tap **Preview matches**, and see green/amber/grey rows — will match, ambiguous (with the candidate part numbers), unmatched — plus a count of unreadable rows. Only **Match N parts** writes anything.
-6. The same operations, plus enrollment, account editing, a webhook delivery log with replay, and a CSV export, are available in the gateway's server-rendered console at `/admin` — no terminal needed.
-7. The order QR's token also opens a **payer page** on the gateway (`/o/<token>`): the plan, a claim form and, after claiming, a receipt. It is server-rendered, needs no JavaScript, and is for a payer who does not have SplitPay installed. Those claims are the same alert-level evidence as in-app claims.
+1. **Receive → Order hosting** picks the host. **This phone** needs no setup; **Self-hosted gateway** saves the gateway URL, merchant ID and API key. The key is encrypted with the Android Keystore and used only by native code; the WebView sees `{url, merchantId, connected}`. **Host on this phone (same Wi-Fi)** is an independent switch, off by default: it starts a small HTTP server on the phone's Wi-Fi address — port 8787 — kept alive by a foreground service, and every hosted order gets a LAN link for a payer on the same network.
+2. The merchant home shows **today's Claimed / Reported / Reconciled** totals (today in the device's timezone; the phone's order book is read directly, a gateway is cached for a minute, and **Refresh today** forces a read) plus the business name and account editor.
+3. **Payment request → Create order QR** plans the parts (₹1–₹1,999 each, ≤ ₹10,000) and assigns them across the receiving accounts. On this phone the plan goes into the QR itself (`spq`), so a SplitPay payer loads it offline; on a gateway the QR carries a short order token and the payer fetches the plan.
+4. **Orders** lists recent orders (amount, time, reconciled parts, status). Opening one shows its parts with their evidence, UTR and transaction reference, its **Payment slots**, and refreshes while it is on screen.
+5. **Reconcile from a bank statement** lives on that order screen: paste `amount UTR` lines (on a gateway, or choose the bank's CSV/TSV export instead, 256 KB limit), tap **Preview matches**, and see green/amber/grey rows — will match, ambiguous (with the candidate part numbers), unmatched — plus a count of unreadable rows. Only **Match N parts** writes anything.
+6. On a gateway, the same operations plus enrollment, account editing, a webhook delivery log with replay, and a CSV export are available in its server-rendered console at `/admin` — no terminal needed.
+7. On a gateway, the order QR's token also opens a **payer page** (`/o/<token>`): the plan, a claim form and, after claiming, a receipt. It is server-rendered, needs no JavaScript, and is for a payer who does not have SplitPay installed. Those claims are the same alert-level evidence as in-app claims.
+
+With **this phone** as host there is no shared server, so a payer's confirmation cannot travel back **unless Host on this phone is on**: then a payer on the same Wi-Fi can open `http://<phone-ip>:8787/o/<token>` in any browser, pay a part via its UPI link and report it (optional 12-digit UTR). That report arrives on the phone as an alert and moves the part to **Reported**; **Mark paid** re-syncs the order so the payer's open page shows it. Either way only pasted statement lines (or gateway reconciliation) become **Reconciled**.
+
+##### Host on this phone (same Wi-Fi)
+
+- **Receive → Order hosting → Host on this phone → Start hosting** binds the phone's Wi-Fi address on port 8787. The panel shows the LAN URL with a **Copy** button, and a foreground-service notification ("SplitPay is hosting orders") keeps the server alive in the background and offers **Stop hosting**.
+- The payer page (`/o/<token>`) is plain HTML + CSS with no JavaScript, a strict CSP, `no-store` caching and framing refused — the same design as the gateway's payer page. It lists the parts, offers a `Pay ₹X` UPI button per unpaid part and a claim form; after submitting, a banner confirms the report or explains the error.
+- Reports are alerts. A reconciled part is not offered and cannot be claimed; a UTR already on another part is refused (`REFERENCE_ALREADY_USED`); a repeat report that adds nothing is silent.
+- Cross-site form posts are refused (`Origin`/`Sec-Fetch-Site`), request lines and form bodies are size-capped, and the order registry is bounded (newest 50 in `SharedPreferences` under `lanOrders`).
+- **LAN only, plain HTTP.** Anyone on the same Wi-Fi who has the link can open it — treat the link as the credential. Turn hosting off when you don't need it.
 
 ##### Using payment slots
 
-A session is one customer's attempt at one part. The gateway allows **one open session per receiving account**, so the order screen shows them as a queue: a part either holds its account's slot or waits behind the part that does. Slots are optional — a part can be paid without one — but they stop two equal-amount parts from landing on the same account at the same moment, which is what makes the statement ambiguous later.
+A session is one customer's attempt at one part. The order host allows **one open session per receiving account**, so the order screen shows them as a queue: a part either holds its account's slot or waits behind the part that does. Slots are optional — a part can be paid without one — but they stop two equal-amount parts from landing on the same account at the same moment, which is what makes the statement ambiguous later.
 
 1. **Open the request.** Receive → **Orders** → tap an order. Under its parts, **Payment slots** lists every part with the amount, destination account, state and countdown.
 2. **Start slot** when the customer is ready for that part. A free account makes the slot `ACTIVE` with a 5-minute clock; a busy account leaves it `INITIATED` ("Queued behind the active slot") and starts it automatically when the account frees up.
@@ -216,7 +232,27 @@ A session is one customer's attempt at one part. The gateway allows **one open s
 | `OBSERVED_SUCCESS` | Observed — alert only | — | yes |
 | `EXPIRED` / `FAILED` / `CANCELLED` | terminal label | — | yes |
 
-Countdowns tick locally once a second and re-read the gateway when they reach `0:00`, because the server settles expiry on read. Cancelling the whole request cancels the slots it was holding, so the account is not blocked for the rest of the 5 minutes. `OBSERVED_SUCCESS` is still an alert: sessions never write to the order's parts, and only statement reconciliation marks a part `RECONCILED`.
+Countdowns tick locally once a second and re-read the host when they reach `0:00`, because expiry is settled on read (on this phone the app does it, on a gateway the server does). Cancelling the whole request cancels the slots it was holding, so the account is not blocked for the rest of the 5 minutes. `OBSERVED_SUCCESS` is still an alert: sessions never write to the order's parts, and only statement reconciliation marks a part `RECONCILED`.
+
+##### Gateway extras: group bills, daily close and webhooks
+
+These exist in the gateway's `/admin` console and API; the phone-only host and the app screen do not create them.
+
+- **Group bills:** one bill split between 2–20 named people, with equal, custom or weighted shares. Each share becomes a normal order with its own token and private payer page, so a payer can scan it with the SplitPay app or open `/o/<token>` in a browser. A payer page shows only that person's share; it never shows the group id or other names. One statement can reconcile the whole group; equal amounts stay ambiguous unless a claimed UTR breaks the tie. Cancelling the group cancels every share and frees its slots.
+- **Daily close:** an IST date-ranged summary (`GET /api/v1/summary`) and a part-level CSV (`GET /api/v1/export.csv`). Cancelled orders are counted separately and left out of money totals. The console **Reports** page shows the same close and links to the CSV.
+- **Webhooks:** every order and group change queues a signed delivery with retries and replay; the console shows the delivery log.
+
+##### Order and part states
+
+| State | Meaning |
+| --- | --- |
+| `CREATED` | Order exists; no part reported yet. |
+| `PARTIALLY_OBSERVED` | At least one part was reported or claimed. |
+| `OBSERVED` | Every part was reported or claimed (an alert, not settlement). |
+| `RECONCILED` | Every part matched an imported bank statement. |
+| `CANCELLED` | Order closed by the merchant before reconciliation. |
+
+Each part is `PENDING`, `OBSERVED` or `RECONCILED`. The evidence level rises from `0` (nothing reported) to `1` (payer claim), `2` (merchant device bank alert) and `3` (statement match). Only `RECONCILED` means the money was matched against a statement.
 
 ---
 
@@ -254,7 +290,9 @@ The native `openUpiPayment` bridge method uses `UpiLinkBuilder` and emits only `
 │  │ runner.js    auto/manual             │   │ statemachine.js FSM                   │  │
 │  │ camera.js    scan                    │   │ dom.js          DOM helpers           │  │
 │  │ merchant.js  receive QR              │   │ validator.js    UPI/amount            │  │
-│  │ gateway.js   orders/claims/imports   │   │                                       │  │
+│  │ local.js     on-phone order host     │   │                                       │  │
+│  │ host.js      Wi-Fi payer page host   │   │                                       │  │
+│  │ gateway.js   hosting/claims/imports  │   │                                       │  │
 │  │ dashboard.js history                 │   │ utils.js        toast/esc/ref         │  │
 │  │ settings.js  app prefs               │   │ nav.js          goTo + modals         │  │
 │  │ about.js     About/MDR/update        │   └───────────────────────────────────────┘  │
@@ -273,7 +311,7 @@ The native `openUpiPayment` bridge method uses `UpiLinkBuilder` and emits only `
                                     ▼
 ```
 
-Scripts are plain `<script>` tags with no bundler, so load order matters. `index.html` loads the core first (`events.js`, `dom.js`, `state.js`, `validator.js`, `upiqr.js`, `storage.js`, `statemachine.js`, `utils.js`, `nav.js`), then the screens (`split.js`, `screens.js`, `runner.js`, `camera.js`, `merchant.js`, `gateway.js`, `dashboard.js`, `settings.js`, `about.js`), and `bridge.js` last so it can wrap the finished globals.
+Scripts are plain `<script>` tags with no bundler, so load order matters. `index.html` loads the core first (`events.js`, `dom.js`, `state.js`, `validator.js`, `upiqr.js`, `storage.js`, `statemachine.js`, `utils.js`, `nav.js`), then the screens (`split.js`, `local.js`, `screens.js`, `runner.js`, `camera.js`, `merchant.js`, `gateway.js`, `host.js`, `dashboard.js`, `settings.js`, `about.js`), and `bridge.js` last so it can wrap the finished globals.
 
 ### Native layer
 
@@ -287,6 +325,8 @@ Scripts are plain `<script>` tags with no bundler, so load order matters. `index
 │      ├── SplitPayWebViewClient  serves assets; intercepts upi:// / intent://           │
 │      ├── UpiLauncher            explicit package, else picker/chooser; awaits result   │
 │      ├── UpiAppCatalog · PreferenceManager · UpiLinkBuilder · UpiResponseParser        │
+│      ├── HostService · LanHost        optional "Host on this phone": Wi-Fi HTTP :8787  │
+│      │                                 + foreground notification; HostBridge → JS     │
 │      └── PaymentNotificationService   optional Notification Access; allow-listed       │
 │                                       bank / UPI / SMS apps → PaymentCredit            │
 │                                                                                        │
@@ -303,15 +343,15 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 ### Live paths
 
 1. **Pay** — `screens.js` (payee, amount) → `split.js` (plan) → `runner.js` → `mkLink()` → `payWithUpi()` (Manual/Turbo) or an `<a href="upi://…">` navigation → `SplitPayWebViewClient` → `UpiLauncher` → UPI app → result → `onUpiResult` → confirmation sheet → `finish()` → `storage.js`.
-2. **Receive** — `merchant.js` → `UpiQr.build()` → qrcodejs matrix → canvas/poster/share; with Notification Access, `PaymentNotificationService` → `onPaymentReceived` → live observed-credits card. In Connected mode, `gateway.js` asks the gateway for an order and renders its QR, parts and payment slots instead; credits on the open order are reported as alerts and close that part's slot, and the order screen previews and commits statement imports.
-3. **Data** — `storage.js` writes history and preferences; `settings.js` writes the UPI app choice through the bridge. `about.js`'s GitHub release check is the only outbound request in the offline app; `gateway.js` adds calls to a merchant-configured gateway only in Connected mode.
+2. **Receive** — `merchant.js` → `UpiQr.build()` → qrcodejs matrix → canvas/poster/share; with Notification Access, `PaymentNotificationService` → `onPaymentReceived` → live observed-credits card. For payment requests, `gateway.js` dispatches to the chosen host: `local.js` keeps the order, parts and slots on the phone (the QR carries the plan), or the optional gateway stores them server-side; credits on the open order are reported as alerts and close that part's slot, and the order screen previews and commits statement matches. When **Host on this phone** is running, `host.js` shares the order with the native host and polls its claim queue; a payer's browser report moves the part to Reported and syncs back to the payer page.
+3. **Data** — `storage.js` writes history and preferences; `settings.js` writes the UPI app choice through the bridge. `about.js`'s GitHub release check is the only outbound request in the offline app; `gateway.js` adds calls to a merchant-configured gateway only when the merchant chooses it as the order host. Host on this phone adds no outbound calls: it is a local listener (`LanHost.kt`) that payers on the same Wi-Fi reach.
 4. **Browser mode** — without `window.AndroidBridge`, `bridge.js` falls back to `navigator.clipboard`, `navigator.share`, `<a download>` and native `confirm`/`prompt`.
 
 - **UI:** vanilla HTML/CSS/JS with no build step, served from bundled assets. It also runs in a normal browser, where `bridge.js` falls back to `navigator.clipboard`, `navigator.share`, `<a download>` and native `confirm`/`prompt`.
 - **Native bridge:** clipboard, sharing text/images, saving QR images, installed UPI app list, default app preference, notification-access status/settings, native dialogs, theme/turbo prefs, payment lifecycle events, and toast feedback.
 - **UPI launch:** `UpiLauncher` prefers the user's default app with `setPackage`, otherwise offers a native app picker if several are installed, otherwise falls back to the system chooser. Every path awaits the result.
 - **Payment state:** `state.js` holds the single mutable `S` object; `statemachine.js` guards screen transitions; `screens.js`/`split.js`/`runner.js` drive the flow.
-- **Storage:** `storage.js` wraps `localStorage` under the `sp_` prefix. Keys include theme, turbo default, split mode, last amount, UPI history, payment count, merchant profile, pay history and receive history. All reads are defensive because storage can throw in restricted WebViews.
+- **Storage:** `storage.js` wraps `localStorage` under the `sp_` prefix. Keys include theme, turbo default, split mode, last amount, UPI history, payment count, merchant profile, pay history, receive history, the pending run (`sp_run`), on-phone orders (`sp_local_orders`) and the order-host choice (`sp_host`). All reads are defensive because storage can throw in restricted WebViews.
 
 ### Guardrails
 
@@ -332,13 +372,15 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 ## 8. Data, privacy and offline behavior
 
 - All app data lives in the WebView's `localStorage` on the device. History can be cleared from Settings or per-record from the Dashboard.
-- Native preferences live in `SharedPreferences` (`theme`, `turbo`, payment count) and `upi_settings` (the chosen UPI app).
+- Native preferences live in `SharedPreferences` (`theme`, `turbo`, payment count), `upi_settings` (the chosen UPI app) and `lanOrders` (the Host on this phone order registry, newest 50).
 - `allowBackup=false` and backup/data-extraction exclusions keep the local data out of cloud backups.
 - No UPI credentials, PINs, card numbers or bank logins are ever requested or stored.
 - UPI links open installed apps through Android intents; they are not sent over HTTP by SplitPay.
 - In the offline app the only outbound request is the About tab's GitHub release check. It fails gracefully and offers a manual Releases link.
-- **Connected mode:** every gateway call is made by native code over HTTPS; the merchant key is Keystore-encrypted and never enters the WebView. A payer's part report — in the app or on the gateway's `/o/<token>` payer page — is an alert, not settlement; only statement reconciliation marks a part reconciled.
-- **Connected mode moves data to your own server.** Orders, parts and reconciliation state live in the gateway's SQLite file, and the statement text you import is used there to match amounts and UTRs. Back that file up and treat it as a financial record (`server/docs/DEPLOYMENT.md`).
+- **On-phone hosting keeps orders on the device** in `localStorage` (`sp_local_orders`). The QR is merchant-supplied data, validated on read (whole-rupee parts, sum, account indexes); it moves no money. Clearing app data erases the order book, so export anything you need first.
+- **Host on this phone** also keeps a shared copy of each hosted order's parts in `SharedPreferences` (`lanOrders`) so the payer page can be rendered; it leaves the device only over your local Wi-Fi to the payer who has the link — never the internet. Stop hosting to close the listener.
+- **Gateway hosting:** every gateway call is made by native code over HTTPS; the merchant key is Keystore-encrypted and never enters the WebView. A payer's part report — in the app or on the gateway's `/o/<token>` payer page — is an alert, not settlement; only statement reconciliation marks a part reconciled.
+- **A gateway moves data to your own server.** Orders, parts and reconciliation state live in the gateway's SQLite file, and the statement text you import is used there to match amounts and UTRs. Back that file up and treat it as a financial record (`server/docs/DEPLOYMENT.md`).
 - Notification access is optional, can be revoked in Android settings, and only notifications from the built-in allow-list are read.
 - Share images are written to the app's private cache and exposed one file at a time through a scoped `FileProvider`.
 
@@ -347,7 +389,7 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 ## 9. Limits and known behavior
 
 - **Android only.** No iOS or web deployment; the UI runs in a browser for development only.
-- **No backend by default.** Without Connected mode the app cannot see whether a merchant QR was paid or reconcile settlements. Even with a gateway, the app cannot issue refunds or move money.
+- **Order hosting is not a payment rail.** A plain merchant QR has no order behind it at all. A payment request can only collect evidence this phone sees (bank alerts, a merchant tap, a pasted statement) plus — when **Host on this phone** is on and the payer is on the same Wi-Fi — a browser report from the payer (still only an alert). Even with a gateway, the app cannot issue refunds or move money.
 - **No payment confirmation guarantee.** A UPI success response is shown as "returned", not "paid"; you confirm manually. Notification-based auto-verify is best-effort.
 - **Several transactions.** Banks may cap daily transaction count or amount, and rapid repeats can be flagged. Manual mode with pauses reduces this.
 - **Personal VPAs are not merchants.** Some UPI apps reject intent payments to personal handles (for example, some Paytm accounts); the QR fallback exists for that case.
@@ -372,8 +414,13 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 | UPI launch behavior and result parsing | `webview/UpiLauncher.kt`, `MainActivity.kt`, `util/UpiResponseParser.kt` |
 | Native bridge surface | `bridge/AndroidBridge.kt` |
 | Auto-verify notifications | `service/PaymentNotificationService.kt`, `assets/js/bridge.js`, `assets/js/merchant.js`, `assets/js/gateway.js` |
+| On-phone orders, slots, statement matching | `assets/js/local.js`, `assets/js/upiqr.js` |
+| Host on this phone (Wi-Fi payer page) | `host/LanHost.kt`, `host/HostBridge.kt`, `host/HostService.kt`, `assets/js/host.js` |
 | Gateway calls, orders, statement import | `assets/js/gateway.js`, `net/GatewayClient.kt` |
 | Gateway server, console, API contract | `server/src/*.js`, `server/openapi.yaml`, `server/docs/DEPLOYMENT.md` |
+| Group bills | `server/src/groups.js`, `server/src/admin.js`, `server/test/group-bills.test.js` |
+| Daily close and CSV export | `server/src/reports.js`, `server/src/admin.js`, `server/test/reports.test.js` |
+| Self-host setup (.env, startup) | `server/scripts/init-env.mjs`, `server/src/index.js`, `server/docs/SELF-HOST.md` |
 
 The JavaScript layer can be iterated on without Gradle:
 

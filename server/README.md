@@ -9,6 +9,9 @@ statement.
 Nothing here is required to use SplitPay. With no gateway configured the app
 behaves exactly as before: local split math, local history, no network.
 
+Project-wide docs: [README](../README.md), [APP](../APP.md), [SECURITY](../SECURITY.md),
+[CONTRIBUTING](../CONTRIBUTING.md).
+
 ```
 MERCHANT (SplitPay Receive mode)            PAYER (SplitPay Pay mode)
    │ POST /api/v1/orders                       │ scans the order QR (`spl=<token>`)
@@ -50,16 +53,24 @@ settlement. The gateway keeps one authoritative order, so:
 
 ```bash
 cd server
-SPLITPAY_ADMIN_TOKEN='choose-a-long-random-token' npm start
-# → http://0.0.0.0:8080, database at data/splitpay_gateway.sqlite
+npm run setup     # creates .env with a random 256-bit admin token, shown once
+npm start         # loads .env automatically
+# → http://localhost:8080, database at data/splitpay_gateway.sqlite
 ```
+
+`npm start` prints the console URL, payer-page hint and every LAN address the
+server can be reached on. No `npm install` is needed: the server has zero
+npm dependencies and uses Node's built-in SQLite.
+
+For phone-only hosting (Termux), Wi-Fi links, HTTPS tunnels and a backup /
+restore walkthrough, see [`docs/SELF-HOST.md`](docs/SELF-HOST.md).
 
 With Docker (TLS, systemd, backups and upgrades are covered in
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)):
 
 ```bash
 cd server
-cp .env.example .env      # paste a generated SPLITPAY_ADMIN_TOKEN
+npm run setup             # creates .env with a generated SPLITPAY_ADMIN_TOKEN
 docker compose up -d
 ```
 
@@ -67,8 +78,12 @@ Every variable the service reads is listed in [`.env.example`](.env.example);
 a test fails if that template and the code drift apart.
 
 Open **http://localhost:8080/admin** to use the console: sign in with the same
-token, then enroll a merchant, add accounts, create orders, preview and commit a
-statement, and export orders as CSV. No terminal needed.
+token, then enroll a merchant, add accounts, create orders or **group bills**,
+preview and commit a statement, open **Reports** for a daily close and CSV
+export, and inspect webhooks. No terminal needed.
+
+If you prefer to set the token yourself, `SPLITPAY_ADMIN_TOKEN='…' npm start`
+still works; a `.env`-supplied value is overridden by an environment variable.
 
 Or enroll a merchant with curl (this response is the **only** time the API key
 is shown — store it in the app):
@@ -133,14 +148,21 @@ Payer routes need only the order token from the QR.
 | `POST` | `/api/v1/merchants` | admin | Enroll a merchant; returns API key + webhook secret once |
 | `GET` | `/api/v1/merchant` | merchant | Profile, accounts, webhook URL |
 | `PUT` | `/api/v1/merchant/accounts` | merchant | Replace receiving UPI IDs (1–12, unique, primary first) |
-| `PUT` | `/api/v1/merchant/webhook` | merchant | Set the webhook URL |
+| `PUT` | `/api/v1/merchant/webhook` | merchant | Set the webhook URL; `rotateSecret: true` mints a new one |
+| `POST` | `/api/v1/group-bills` | merchant | Create a group bill (equal, custom or weighted shares); idempotent `merchantGroupId` |
+| `GET` | `/api/v1/group-bills?limit=` | merchant | Recent group bills with participants, links and parts |
+| `GET` | `/api/v1/group-bills/:id` | merchant | One group bill |
+| `POST` | `/api/v1/group-bills/:id/cancel` | merchant | Cancel every participant share and free their slots |
+| `POST` | `/api/v1/group-bills/:id/reconcile` | merchant | Match one statement across every participant share (`dryRun`, `entries` or `csv`) |
+| `GET` | `/api/v1/summary?from&to` | merchant | Daily-close totals for an inclusive IST date range |
+| `GET` | `/api/v1/export.csv?from&to` | merchant | One CSV row per part for the same range |
 | `POST` | `/api/v1/orders` | merchant | Create an order; body `{amountRupees, note?, merchantOrderId?, partCount?}` |
 | `GET` | `/api/v1/orders?limit=` | merchant | Recent orders |
 | `GET` | `/api/v1/orders/:id` | merchant | One order |
 | `POST` | `/api/v1/orders/:id/cancel` | merchant | Cancel before any part is reconciled |
 | `POST` | `/api/v1/orders/:id/reconcile` | merchant | Match statement `entries`, or a `csv` file; `dryRun: true` previews |
 | `POST` | `/api/v1/orders/:id/observe` | merchant device | Report a part from a bank notification (`evidenceLevel` 2) |
-| `GET` | `/api/v1/orders/:id/stream` | merchant | SSE stream of order state |
+| `GET` | `/api/v1/orders/:id/stream` | merchant | SSE stream of order state (keep-alive comment every 20 s) |
 | `GET` | `/api/v1/orders/:id/sessions` | merchant | Payment sessions for the order, oldest first |
 | `POST` | `/api/v1/orders/:id/sessions` | merchant | Open one for a part: `{partNo}`; takes its account's slot or queues |
 | `GET` | `/api/v1/sessions/:id` | merchant | One session: slot owner, status, both clocks |
@@ -150,7 +172,9 @@ Payer routes need only the order token from the QR.
 | `POST` | `/api/v1/sessions/:id/cancel` | merchant | Close as `CANCELLED`, free the slot |
 | `GET` | `/api/v1/order/:token` | payer | Public order view (same shape, no merchant id) |
 | `POST` | `/api/v1/order/:token/claim` | payer | Report a part paid: `{partNo, utr?, txnRef?, approvalRef?, via?}` (`evidenceLevel` 1) |
-| `GET` | `/o/:token` | payer | Server-rendered payer page: plan, claim form, receipt (`?format=json` for the same data) |
+| `GET` | `/o/:token` | payer | Server-rendered payer page: plan, claim form, slot controls, receipt (`?format=json` for the same data) |
+| `POST` | `/o/:token/claim` | payer | Payer-page claim form (`partNo`, optional `utr` / `txnRef`) — same rules as the JSON claim route |
+| `POST` | `/o/:token/session` | payer | Payer-page slot controls: `sessionId` + `action=paid` or `action=cancel` (token-scoped) |
 | `GET` | `/healthz` | anyone | Liveness |
 
 Amounts are whole rupees (the app's plan model) and are returned both as
@@ -214,14 +238,21 @@ INITIATED ──slot free──▶ ACTIVE ──payer says paid──▶ PROCESS
   a part can still be paid without one, and nothing here needs a session to
   honour the plan. The app never sends a clock: it renders `expiresAt` /
   `processingExpiresAt` and re-reads the order when one runs out. Cancelling a
-  request closes its open slots so the account is freed immediately.
+  request closes its open slots so the account is freed immediately. On the
+  gateway's payer page the same open slots appear with **I have paid** / **Cancel**
+  buttons (`POST /o/:token/session`), token-scoped so a session from another
+  order reads as not found.
 
 ## Webhooks
+
+`PUT /api/v1/merchant/webhook` with `{"rotateSecret": true}` mints a new signing
+secret and returns it once as `webhookSecret`; the old secret stops signing
+immediately, so update the receiver before the next delivery.
 
 Every state change queues a delivery. Headers:
 
 ```
-X-SplitPay-Event: order.part_observed | order.observed | order.part_reconciled | order.reconciled | order.created | order.cancelled
+X-SplitPay-Event: order.part_observed | order.observed | order.part_reconciled | order.reconciled | order.created | order.cancelled | group.created | group.reconciled | group.cancelled
 X-SplitPay-Delivery-Id: <uuid, stable across retries>
 X-SplitPay-Timestamp: <epoch ms, time the delivery was FIRST signed>
 X-SplitPay-Signature: sha256=HMAC-SHA256(secret, rawBody)
@@ -245,9 +276,12 @@ const valid = expected.length === signature.length &&
   crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
 ```
 
-An `order.reconciled` webhook is the only event that means money has been
-matched against a statement. For fulfilment, also check the order id, amount and
-currency against your own records, and process idempotently.
+A `order.reconciled` or `group.reconciled` webhook is the only event that means
+money has been matched against a statement (`settlementState: RECONCILED`).
+For fulfilment, also check the order/group id, amount and currency against your
+own records, and process idempotently. Group webhooks are anchored to the first
+participant order so the outbox can deliver them; their payload carries
+`groupId`, `participants` and the same amount/evidence totals.
 
 ## Reconciliation
 
@@ -276,22 +310,90 @@ shape is the same (`matched`, `ambiguous`, `unmatched`, plus `warnings`), and
 `dryRun: true` makes the identical decisions without writing — that is what the
 app and the console show before committing.
 
+## Group bills and daily close
+
+A **group bill** is one merchant request split between named people. Each
+participant's share becomes an ordinary order underneath — with its own token,
+parts of ≤ ₹1,999, payment slots, webhook events and private payer page — so
+the SplitPay app can scan a participant QR with no protocol change, and a
+person without the app can pay from `/o/<token>`.
+
+```bash
+curl -s -X POST http://localhost:8080/api/v1/group-bills \
+  -H "X-Merchant-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"amountRupees":"1200","note":"Dinner",
+       "participants":[{"name":"Asha","shareRupees":"700"},
+                       {"name":"Ravi","shareRupees":"500"}]}'
+```
+
+- **Share modes:** names only split equally (leftover rupees go to the first
+  people); every participant with `shareRupees`/`sharePaise` is a custom split
+  that must add up to the total; every participant with a positive integer
+  `weight` splits proportionally. Do not mix modes. 2–20 participants; total
+  ≤ ₹10,000 in whole rupees.
+- **Links:** the response and `GET /api/v1/group-bills/:id` carry each
+  participant's `publicPath` (`/o/<token>`) and `orderUri`. A payer page only
+  shows that person's share — the group id and other names never leak into it.
+- **Status:** derived from the child orders. `OBSERVED` still means an alert;
+  `RECONCILED` means every part matched a statement. Cancelling the group
+  cancels every share and closes its slots; cancelling one share directly is
+  `409 GROUP_BILL_ORDER`.
+- **Reconciliation:** `POST /api/v1/group-bills/:id/reconcile` matches one
+  statement across every participant. Equal parts stay ambiguous unless a UTR
+  on a claim breaks the tie; `dryRun: true` previews without writing. Each
+  matched child order also emits its usual `order.part_reconciled` /
+  `order.reconciled` events, and a fully reconciled group emits
+  `group.reconciled`.
+
+## Daily close
+
+`GET /api/v1/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` returns totals for orders
+created on those **IST** calendar days: requested, claimed, reported
+(`OBSERVED`), reconciled, unmatched parts, an estimated MDR saved, status
+counts and a per-merchant breakdown. Cancelled orders are counted separately
+and excluded from money totals. With only `from`, `to` defaults to `from`;
+with neither, both default to today. The maximum range is 366 days.
+
+`GET /api/v1/export.csv?from&to` returns one row per part for the same range
+(including cancelled orders): IST date, order, merchant order reference,
+group/participant, amount, account, statuses, evidence level, UTR, references
+and timestamps. Cells are quoted; formula-like values get a leading apostrophe.
+The console's **Reports** page shows the same close and links to this CSV.
+
 ## Payer page
 
 `GET /o/:token` (the token from the order QR) is the one page a payer sees. It
 is server-rendered, needs no JavaScript, and is self-contained: the plan with
-per-part amounts and accounts, a claim form (`partNo`, optional UTR), and —
-once a part is claimed — a receipt. It reads the same public order view as
-`/api/v1/order/:token`; append `?format=json` for the machine-readable form.
+per-part amounts and accounts, a claim form (`partNo`, optional UTR and UPI
+reference), the order's open **payment slots** with **I have paid** / **Cancel**
+buttons, and — once a part is claimed — a receipt. It reads the same public
+order view as `/api/v1/order/:token`; append `?format=json` for the
+machine-readable form.
 
-Its CSP is `default-src 'none'; style-src 'self'`, so it has no scripts, no
-remote assets and no inline styles; the stylesheet is served by the gateway
-itself. Claims made there are ordinary payer claims (`evidenceLevel` 1) and
-therefore cannot settle an order.
+Its CSP is `default-src 'none'; style-src 'self'; img-src 'self' data:;
+form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, so it has no
+scripts, no remote assets and no inline styles; the stylesheet is served by the
+gateway itself. Claims made there are ordinary payer claims (`evidenceLevel` 1)
+and therefore cannot settle an order.
+
+Two form posts belong to the page, both token-scoped (a foreign session reads
+the same as an unknown one), refused when cross-site, and rate-limited per IP
+with `429` + `Retry-After`:
+
+- `POST /o/:token/claim` — `partNo`, optional `utr` (12 digits) and `txnRef`.
+  A reconciled part is not offered and cannot be claimed, a UTR already on
+  another part is refused (`REFERENCE_ALREADY_USED`), and a repeat that adds
+  nothing is silent. Redirects to `?claimed=1` or `?err=<CODE>`.
+- `POST /o/:token/session` — `sessionId` plus `action=paid` (the payer says
+  they paid; opens the 30-second confirmation window) or `action=cancel`.
+
+Limits: 30 page views per minute, 10 claims per hour and 5 slot actions per
+hour, per IP.
 
 ## Admin console
 
 `/admin` — a server-rendered console with no build step and no CDN assets.
+`GET /` redirects to `/admin`.
 
 - **Sign-in** uses `SPLITPAY_ADMIN_TOKEN`. A correct token mints an in-memory
   session (12 h TTL) and sets `sp_admin` as `HttpOnly; SameSite=Strict;
@@ -301,8 +403,11 @@ therefore cannot settle an order.
 - **CSRF** is double-submit inside the session: every mutating form carries the
   session's token and the handler compares it before touching the database.
 - **Pages**: Overview (today's claimed/reported/reconciled), Orders and order
-  detail with parts + timeline, Merchants (enroll, key shown once), Accounts
-  (paste, reorder or remove VPAs), Statements (preview then commit), Webhooks
+  detail with parts + timeline, **Groups** (create a group bill, copy each
+  participant's private payer page, cancel a group, import a group statement),
+  Merchants (enroll, key shown once), Accounts (paste, reorder or remove VPAs),
+  Statements (preview then commit, for an order or a whole group bill),
+  **Reports** (IST daily close, unreconciled parts, part-level CSV), Webhooks
   (delivery log + replay), and `Export CSV`.
 - **No JavaScript required** for any read-only page. The small `public/admin.js`
   only loads a chosen statement file into the paste box and confirms destructive
@@ -318,6 +423,8 @@ therefore cannot settle an order.
   to start without `SPLITPAY_ADMIN_TOKEN`.
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — TLS, systemd, backup/restore,
   upgrade, troubleshooting and a security checklist.
+- [`docs/SELF-HOST.md`](docs/SELF-HOST.md) — the short PC quick start, phone-only
+  hosting with Termux, LAN vs HTTPS, moving hosts and backups.
 
 Backups snapshot a live database and verify themselves:
 
@@ -326,14 +433,16 @@ npm run backup -- --out /var/backups/splitpay --keep 30
 docker exec splitpay-gateway node scripts/backup.mjs --out /data/backups
 ```
 
+`--out` defaults to `./backups` and `--keep` to 14 snapshots.
+
 Run **one** gateway process per database file; SQLite handles concurrent
 readers, not two writers.
 
 ## Using it from the app
 
-1. Receive mode → **Connected mode** → paste the gateway URL, merchant ID and
-   API key. The key is encrypted with the Android Keystore; it never enters the
-   WebView.
+1. Receive mode → **Order hosting → Self-hosted gateway** → paste the gateway
+   URL, merchant ID and API key. The key is encrypted with the Android Keystore;
+   it never enters the WebView.
 2. **Create order QR** creates the order server-side and shows its QR.
 3. A payer on a connected SplitPay scans it: the plan is read-only and exactly
    the merchant's parts. Confirmed parts are claimed as `OBSERVED`.
@@ -374,8 +483,10 @@ npm run e2e           # boots src/index.js against a temp SQLite file with a loc
 npm run e2e:browser   # serves the WebView assets and drives them plus the console in
                       # headless Chrome over CDP, with no Playwright dependency. Skips
                       # when no Chrome/Edge is found; set CHROME_PATH to point at one
-                      # (10 checks, including the in-app slot guide, the slot
-                      # countdown and "no page errors").
+                      # (14 checks, including an offline local-order plan
+                      # round-trip, on-phone slots, the in-app slot guide,
+                      # the slot countdown, the Groups list and detail pages,
+                      # the Reports totals and CSV link, and "no page errors").
 npm run e2e:visual    # screenshots the four main screens (pay plan, receive, console
                       # orders, payer receipt) and compares them with the committed
                       # PNGs in scripts/visual-baselines/; >2% changed pixels fails.
@@ -403,9 +514,11 @@ ambiguous reconciliation, statement parsing (CSV/TSV aliases, quoted
 narration, ₹/commas, debits, warnings), the 1000-row statement limit and the
 200-entry reconcile cap, one-slot-per-account session promotion, both session
 clocks at their boundaries, the payer page and its claim flow, dry-run vs
-commit, webhook signing/retry/deduplication, admin-console
-auth/CSRF/enrolment/import/export, backup snapshots, the `.env.example`/OpenAPI
-contracts (every documented route is called against the real app), and — by
+commit, webhook signing/retry/deduplication, group bills (equal/custom/weighted shares,
+private links, group cancel and reconciliation), daily-close totals and CSV
+export, admin-console auth/CSRF/enrolment/import/export, backup snapshots, the
+`.env.example`/OpenAPI contracts (every documented route is called against the
+real app), and — by
 loading the app's real `upiqr.js`/`gateway.js` in a VM — the QR contract and the
 payer plan/claim behaviour.
 
@@ -418,6 +531,8 @@ server/
 ├── src/db.js         SQLite schema, WAL, transactions
 ├── src/auth.js       API keys, tokens, HMAC helpers
 ├── src/orders.js     order lifecycle (create, claim, reconcile, cancel)
+├── src/groups.js     group bills: shares → child orders, group reconcile/cancel
+├── src/reports.js    IST daily-close summary + part-level CSV export
 ├── src/sessions.js   payment sessions: slot queue + 5 min / 30 s clocks
 ├── src/statement-parser.js  CSV/TSV statement import
 ├── src/webhooks.js   durable outbox + signed delivery
@@ -426,8 +541,8 @@ server/
 ├── src/app.js        HTTP routes, auth, rate limit, SSE
 ├── src/index.js      bootstrap
 ├── public/           console + payer stylesheets, progressive-enhancement script
-├── docs/             deployment + operations guide
-├── scripts/          backup, live/browser/visual end-to-end checks + baselines
+├── docs/             deployment, self-hosting (PC/phone) + operations guides
+├── scripts/          backup, env setup, live/browser/visual end-to-end checks
 ├── openapi.yaml      API contract (tested against the routes)
 ├── .env.example      every environment variable, documented
 ├── Dockerfile        Node 24 Alpine image, no install step

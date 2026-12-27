@@ -175,7 +175,7 @@ export function markPaid(db, id, { nowMs = Date.now() } = {}) {
     throw new ConflictError(`This session is already ${current.status}`, 'SESSION_CLOSED');
   }
   if (current.expires_at && current.expires_at <= iso(nowMs)) {
-    const expired = closeAndPromote(db, current, SESSION_STATUS.EXPIRED, nowMs);
+    closeAndPromote(db, current, SESSION_STATUS.EXPIRED, nowMs);
     throw new ConflictError(
       'This session expired before the payment was reported',
       'SESSION_EXPIRED',
@@ -236,6 +236,27 @@ function closeAndPromote(db, current, status, nowMs) {
     promoteNext(db, current.account_vpa, nowMs);
   });
   return row(db, current.id);
+}
+
+/**
+ * Close every open session on an order (called when the order is cancelled),
+ * then hand each freed account to its next queued session. Runs inside the
+ * caller's transaction; returns the number of sessions closed.
+ */
+export function cancelSessionsForOrder(db, orderId, nowMs = Date.now()) {
+  const stamp = iso(nowMs);
+  const open = db.prepare(`
+    SELECT id, account_vpa FROM payment_sessions
+    WHERE order_id = ? AND status NOT IN (${SESSION_TERMINAL.map(s => `'${s}'`).join(', ')})
+  `).all(orderId);
+  for (const session of open) {
+    db.prepare('UPDATE payment_sessions SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?')
+      .run(SESSION_STATUS.CANCELLED, stamp, stamp, session.id);
+  }
+  for (const account of new Set(open.map(session => session.account_vpa))) {
+    promoteNext(db, account, nowMs);
+  }
+  return open.length;
 }
 
 /**

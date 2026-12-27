@@ -18,6 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { cancelSessionsForOrder } from './sessions.js';
 import { nowIso, ORDER_STATUS, PART_STATUS, transaction } from './db.js';
 import { paiseToString, rupeesToPaise, assertTotalPaise, ValidationError } from './money.js';
 import { assignAccounts, planParts } from './split.js';
@@ -166,10 +167,20 @@ function loadOrder(db, { id = null, token = null }) {
   const merchant = getMerchant(db, order.merchant_id);
   const parts = db.prepare('SELECT * FROM parts WHERE order_id = ? ORDER BY part_no ASC').all(order.id);
   const accounts = getAccounts(db, order.merchant_id).map(a => a.vpa);
-  return { order, merchant, parts, accounts };
+  // A group share is an ordinary order plus a participant row. Loading the
+  // row here lets every existing view show whose share it is without a join
+  // at each call site.
+  const group = db.prepare(`
+    SELECT gb.id AS group_id, gp.position, gp.name AS participant_name,
+      (SELECT COUNT(*) FROM group_participants WHERE group_id = gb.id) AS participant_count
+    FROM group_participants gp
+    JOIN group_bills gb ON gb.id = gp.group_id
+    WHERE gp.order_id = ?
+  `).get(order.id) || null;
+  return { order, merchant, parts, accounts, group };
 }
 
-export function serializeOrder(db, { order, merchant, parts, accounts }, { publicView = false } = {}) {
+export function serializeOrder(db, { order, merchant, parts, accounts, group = null }, { publicView = false } = {}) {
   // Every receiving account goes into the QR, even one that received no part
   // (a tiny order can be smaller than the merchant's account list).
   const usedAccounts = [...new Set(parts.map(p => p.account_vpa))];
@@ -216,6 +227,16 @@ export function serializeOrder(db, { order, merchant, parts, accounts }, { publi
   payload.partsCount = payload.parts.length;
   payload.partsObserved = payload.parts.filter(p => p.status !== PART_STATUS.PENDING).length;
   payload.partsReconciled = payload.parts.filter(p => p.status === PART_STATUS.RECONCILED).length;
+  if (group) {
+    // Public view deliberately omits the group id and every other member's
+    // identity: a participant link can only speak for its own share.
+    payload.group = {
+      ...(publicView ? {} : { id: group.group_id }),
+      participantName: group.participant_name,
+      participantPosition: group.position,
+      participantCount: group.participant_count,
+    };
+  }
   if (!publicView) {
     payload.merchant.id = merchant ? merchant.id : null;
     // Relative so it works behind any host or proxied path. The payer page
@@ -229,6 +250,11 @@ function webhookPayload(db, loaded) {
   const view = serializeOrder(db, loaded, { publicView: true });
   return {
     orderId: view.id,
+    ...(view.group ? {
+      groupId: loaded.group.group_id,
+      participantName: view.group.participantName,
+      participantPosition: view.group.participantPosition,
+    } : {}),
     merchantOrderId: view.merchantOrderId,
     status: view.status,
     amountPaise: view.amountPaise,
@@ -250,6 +276,19 @@ function emit(db, loaded, event) {
     event,
     payload: webhookPayload(db, loaded),
   });
+}
+
+/** Queue a webhook for an order after a change, using its fresh state. */
+export function emitOrderEvent(db, orderId, event) {
+  const loaded = loadOrder(db, { id: orderId });
+  if (!loaded) return null;
+  emit(db, loaded, event);
+  return serializeOrder(db, loaded);
+}
+
+/** Recompute an order's aggregate status after its parts changed. */
+export function recomputeOrderStatus(db, orderId) {
+  return recomputeStatus(db, orderId);
 }
 
 // ─── merchant provisioning ────────────────────────────────────────
@@ -302,16 +341,29 @@ export function setMerchantAccounts(db, merchantId, accounts) {
   return merchantProfile(db, merchantId);
 }
 
-export function setMerchantWebhook(db, merchantId, { url, rotateSecret }) {
+/**
+ * Save the delivery URL and, when asked, mint a new signing secret. A rotated
+ * secret is returned in `webhookSecret` on this response only — the old one
+ * stops signing immediately, so a receiver still checking the old secret will
+ * see signatures fail until it is updated.
+ */
+export function setMerchantWebhook(db, merchantId, { url, rotateSecret } = {}) {
   if (!getMerchant(db, merchantId)) throw new NotFoundError('Merchant not found');
-  if (url != null) {
-    const value = String(url).trim();
-    if (value && !/^https?:\/\//i.test(value)) {
-      throw new ValidationError('webhookUrl must be an http(s) URL', 'INVALID_WEBHOOK_URL');
-    }
-    db.prepare('UPDATE merchants SET webhook_url = ? WHERE id = ?').run(value.slice(0, 500), merchantId);
+  const value = url == null ? null : String(url).trim();
+  if (value != null && value && !/^https?:\/\//i.test(value)) {
+    throw new ValidationError('webhookUrl must be an http(s) URL', 'INVALID_WEBHOOK_URL');
   }
-  return merchantProfile(db, merchantId);
+  transaction(db, () => {
+    if (value != null) {
+      db.prepare('UPDATE merchants SET webhook_url = ? WHERE id = ?').run(value.slice(0, 500), merchantId);
+    }
+    if (rotateSecret === true) {
+      db.prepare('UPDATE merchants SET webhook_secret = ? WHERE id = ?').run(randomToken(24), merchantId);
+    }
+  });
+  const profile = merchantProfile(db, merchantId);
+  if (rotateSecret !== true) return profile;
+  return { ...profile, webhookSecret: getMerchant(db, merchantId).webhook_secret };
 }
 
 // ─── orders ───────────────────────────────────────────────────────
@@ -616,14 +668,24 @@ export function reconcileOrder(db, merchantId, orderId, entries, { dryRun = fals
 export function cancelOrder(db, merchantId, orderId) {
   const loaded = loadOrder(db, { id: orderId });
   if (!loaded || loaded.order.merchant_id !== merchantId) throw new NotFoundError('Order not found');
+  if (loaded.order.group_id) {
+    // Cancelling one share would leave the group half-paid and half-cancelled.
+    // The whole group must be cancelled (or none of it).
+    throw new ConflictError('This order is a share of a group bill; cancel the group bill instead', 'GROUP_BILL_ORDER');
+  }
   if (loaded.order.status === ORDER_STATUS.CANCELLED) {
     return serializeOrder(db, loaded);
   }
   if (loaded.parts.some(p => p.status === PART_STATUS.RECONCILED)) {
     throw new ConflictError('Parts are already reconciled against a statement', 'ALREADY_RECONCILED');
   }
-  db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
-    .run(ORDER_STATUS.CANCELLED, nowIso(), orderId);
+  // Closing the order must free every slot it was holding, or those accounts
+  // stay blocked until each session's own clock runs out.
+  transaction(db, () => {
+    db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
+      .run(ORDER_STATUS.CANCELLED, nowIso(), orderId);
+    cancelSessionsForOrder(db, orderId);
+  });
   const updated = loadOrder(db, { id: orderId });
   emit(db, updated, 'order.cancelled');
   return serializeOrder(db, updated);
