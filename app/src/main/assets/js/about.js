@@ -105,18 +105,18 @@ function updateSavingsCalc() {
     result.innerHTML = `
       <div class="asb-no-mdr">
         <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-check"/></svg>
-        ₹${fmt(amount)} is under ₹2,000 — no MDR applies. No split needed!
+        ₹${fmt(amount)} is under ₹2,000 — one part is enough.
       </div>`;
     return;
   }
 
   result.innerHTML = `
     <div class="asb-row asb-result-row">
-      <span>MDR without SplitPay</span>
+      <span>Example fee on total</span>
       <span class="asb-bad">₹${mdrFee} <small>(0.4%)</small></span>
     </div>
     <div class="asb-row asb-result-row">
-      <span>MDR with SplitPay</span>
+      <span>Example fee on parts</span>
       <span class="asb-good">₹0.00</span>
     </div>
     <div class="asb-row asb-result-row">
@@ -124,10 +124,10 @@ function updateSavingsCalc() {
       <span class="asb-neutral">${parts} × up to ₹${MAX_PART.toLocaleString('en-IN')}</span>
     </div>
     <div class="asb-row asb-save-row">
-      <span>You save</span>
+      <span>Estimated difference</span>
       <strong class="asb-save-amt">₹${mdrFee}</strong>
     </div>
-    <div class="asb-note">Actual savings go to the <em>merchant</em> — they keep 100% of the amount.</div>`;
+    <div class="asb-note">Illustration only. Actual merchant fees may differ.</div>`;
 }
 
 /* ── Inline MDR hint on amount screen ──────────────────────────────── */
@@ -149,17 +149,17 @@ function updateMdrHint(rawAmount) {
     hint.className = 'mdr-hint mdr-ok';
     hint.innerHTML = `
       <svg class="icn icn-sm" style="display:inline-block;flex-shrink:0;" aria-hidden="true"><use href="#ic-check"/></svg>
-      Under ₹2,000 — no MDR fee applies`;
+      You can pay this in one part.`;
     return;
   }
 
   const parts  = Math.ceil(amount / MAX_PART);
-  const mdrFee = mdrFeeFor(amount).toFixed(2);
+
 
   hint.className = 'mdr-hint mdr-split';
   hint.innerHTML = `
     <svg class="icn icn-sm" style="display:inline-block;flex-shrink:0;" aria-hidden="true"><use href="#ic-bolt"/></svg>
-    Splits into <strong>${parts} parts</strong> — saves merchant ₹${mdrFee} MDR fee`;
+    Review <strong>${parts} parts</strong> before paying.`;
 }
 
 /* ── helper ────────────────────────────────────────────────────────── */

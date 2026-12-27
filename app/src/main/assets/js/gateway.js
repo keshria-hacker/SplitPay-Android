@@ -39,6 +39,13 @@ const Gateway = (() => {
   const _reported = new Set();      // payer: parts already sent this run
   let _merchantOrder = null;        // merchant: order open on scm3
   let _pollTimer = null;
+  let _paintedOrderUri = null;
+
+  function releaseOrderQr() {
+    _paintedOrderUri = null;
+    const canvas = $('gq-canvas');
+    if (canvas && canvas.width) canvas.width = canvas.height = 0;
+  }
 
   const native = () => (window.SplitPayGateway && typeof window.SplitPayGateway.gatewayConfig === 'function')
     ? window.SplitPayGateway : null;
@@ -398,16 +405,24 @@ const Gateway = (() => {
   function _applyHostClaims(eventsArg) {
     const events = Array.isArray(eventsArg) ? eventsArg.filter(e => e && e.type === 'claim')
       : _drainHostClaims();
-    if (!events.length || !_merchantOrder) return;
-    events.forEach(ev => {
-      if (ev && ev.type === 'claim' && ev.orderId === _merchantOrder.id && ev.partNo) {
-        toast('Payer reported part ' + ev.partNo + ' — check your bank alerts');
-        observePart(ev.orderId, Number(ev.partNo), ev.utr || '')
-          .then(() => { _refreshHostedOrder(); _resyncHostOrder(); })
-          .catch(() => {});
-      }
-    });
-    _refreshHostedOrder();
+    // The queue belongs to all shared orders, even when the merchant has
+    // moved to another order or is using a gateway for new requests.
+    let changed = false;
+    for (const ev of events) {
+      try {
+        const order = LocalHost.get(ev.orderId);
+        const part = order.parts.find(p => p.partNo === Number(ev.partNo));
+        if (order.status === 'CANCELLED' || !part || part.status !== 'PENDING') continue;
+        LocalHost.observe(order.id, part.partNo, ev.utr || '');
+        changed = true;
+        toast('Customer reported part ' + part.partNo + '. Check your bank.');
+      } catch (_) { /* the order may have been removed on this device */ }
+    }
+    if (changed && isLocalHost()) {
+      _refreshHostedOrder();
+      _ordersAt = 0;
+      if (typeof $ === 'function') gwLoadHomeTotals(true);
+    }
   }
 
   /** Entry point for host.js: apply events it drained from the LAN host. */
@@ -646,7 +661,11 @@ const Gateway = (() => {
   }
 
   function cancelOrder(orderId) {
-    if (isLocalHost()) return Promise.resolve().then(() => LocalHost.cancel(orderId));
+    if (isLocalHost()) return Promise.resolve().then(() => {
+      const closed = LocalHost.cancel(orderId);
+      if (typeof LanHost !== 'undefined') LanHost.cancelOrder(orderId);
+      return closed;
+    });
     return invoke('gatewayCancelOrder', [orderId]);
   }
 
@@ -777,7 +796,7 @@ const Gateway = (() => {
       return `<div class="macct sm slot-row">
         <div class="macct-n">${p.partNo}</div>
         <div class="macct-body">
-          <div class="macct-upi">₹${Number(p.amount).toLocaleString('en-IN')} → ${esc(p.accountVpa)}</div>
+          <div class="macct-upi"><strong>₹${Number(p.amount).toLocaleString('en-IN')}</strong> ${esc(p.accountVpa)}</div>
           <div class="macct-tag" style="color:${_sessionTone(s && s.status)};">
             ${esc(s ? _sessionLabel(s.status) : 'No slot open')}
             ${clock ? ' · <span class="slot-clock" data-clock="' + esc(s.id) + '">' + clock + '</span>' : ''}
@@ -948,8 +967,7 @@ const Gateway = (() => {
 
     if (msg) {
       if (local) {
-        msg.textContent = 'Orders are kept in this app. No server, no account — the QR carries the plan, ' +
-          'so a SplitPay payer works offline too.';
+        msg.textContent = 'This phone saves your orders. Customers can scan the QR in SplitPay without sharing Wi-Fi.';
       } else if (connected) {
         msg.textContent = 'Connected to ' + (_cfg.url || '').replace(/^https:\/\//, '') + ' as ' + _cfg.merchantId;
       } else {
@@ -972,23 +990,7 @@ const Gateway = (() => {
       setAttr('gw-host-server', 'aria-pressed', String(!local));
     }
 
-    // On-phone LAN host summary: only meaningful while hosting is on.
-    const hostNote = $('gw-host-note');
-    if (hostNote) {
-      const on = typeof LanHost !== 'undefined' && LanHost.isRunning();
-      hostNote.style.display = on ? '' : 'none';
-      if (on) hostNote.textContent = 'Hosting on this Wi-Fi: ' + LanHost.origin().replace(/^http:\/\//, '') +
-        ' · open an order and its link is on the order screen.';
-    }
-    if (typeof LanHost !== 'undefined' && typeof LanHost.renderHostCard === 'function') {
-      LanHost.renderHostCard();
-    }
-    if (local) {
-      const hmsg = $('gw-msg');
-      if (hmsg && typeof LanHost !== 'undefined' && LanHost.isRunning()) {
-        hmsg.textContent = 'Orders stay on this phone. Hosting over Wi-Fi is on — a payer on the same network can open each order link.';
-      }
-    }
+    if (typeof LanHost !== 'undefined') LanHost.renderHostCard();
 
     if (!local) {
       setValue('gw-url', _cfg.url);
@@ -1031,6 +1033,12 @@ const Gateway = (() => {
 
   async function gwCreateOrder() {
     if (!canHostOrders()) { toast('Add a gateway first, or switch hosting to this phone', true); return; }
+    if (isLocalHost() && !_merchantProfile().accounts.length) {
+      $('merchant-profile').open = true;
+      $('m-vpa').focus();
+      toast('Add a receiving UPI ID first. Your amount stays in the form.', true);
+      return;
+    }
     const r = Validator.amount(getValue('gw-amt'));
     if (!r.ok) { _mShake('gw-amt'); toast(r.msg, true); return; }
     const btn = $('gw-create-btn');
@@ -1042,10 +1050,6 @@ const Gateway = (() => {
       _sessionsAt = 0;
       setValue('gw-amt', '');
       setValue('gw-note', '');
-      if (isLocalHost() && typeof LanHost !== 'undefined' && typeof LanHost.shareOrder === 'function') {
-        const token = LanHost.shareOrder(order);
-        if (token) order.token = token;
-      }
       renderMerchantOrder();
       _mGo('m3');
       _startPolling();
@@ -1073,35 +1077,45 @@ const Gateway = (() => {
     const order = _merchantOrder;
     if (!order) return;
 
-    let mat;
-    try { mat = _mQrMatrix(order.orderUri); }
-    catch (_) {
-      toast(isLocalHost()
-        ? 'This plan is too large for one QR — use fewer receiving accounts'
-        : 'Could not draw the order QR', true);
-      return;
+    const closed = order.status === 'CANCELLED' || order.status === 'RECONCILED';
+    toggleVis('gq-cancel', !closed);
+    toggleVis('gq-management', !closed);
+    if (closed) {
+      releaseOrderQr();
+    } else if (!_paintedOrderUri || _paintedOrderUri !== order.orderUri) {
+      // The existing canvas is the cache. Never keep a second copy of the matrix.
+      try {
+        const mat = _mQrMatrix(order.orderUri);
+        _mPaintQr($('gq-canvas'), mat, Math.max(4, Math.ceil(720 / (mat.n + 8))), 4);
+        _paintedOrderUri = order.orderUri;
+      } catch (_) {
+        releaseOrderQr();
+        toast('Could not draw this order QR. Try fewer receiving accounts.', true);
+      }
     }
-    _mPaintQr($('gq-canvas'), mat, Math.max(4, Math.ceil(720 / (mat.n + 8))), 4);
+    toggleVis('gq-code', !!_paintedOrderUri);
 
     setText('gq-name', (order.merchant && order.merchant.name) || 'Payment request');
-    setText('gq-sub', '₹' + Number(order.amount).toLocaleString('en-IN') + ' · ' +
+    setText('gq-total', '₹' + Number(order.amount).toLocaleString('en-IN'));
+    setText('gq-sub',
       order.parts.length + (order.parts.length > 1 ? ' parts' : ' part') + ' · ' + order.id);
-    setText('gq-note', order.note || 'Ask the customer to scan this with SplitPay.');
+    setText('gq-note', closed ? _statusLabel(order.status) + ' · Do not pay again' :
+      order.note || ($('gq-code').style.display === 'none' ? 'QR unavailable' : 'Scan with SplitPay to pay.'));
     setText('gq-status', _statusLabel(order.status));
 
     const local = isLocalHost();
     setHtml('gq-parts', order.parts.map(p => {
-      const tone = p.status === 'RECONCILED' ? 'var(--ok)' : p.status === 'OBSERVED' ? 'var(--warn, #b45309)' : 'var(--ink-mute, #666)';
+      const tone = p.status === 'RECONCILED' ? 'var(--ok)' : p.status === 'OBSERVED' ? 'var(--warn, #b45309)' : 'var(--ink3)';
       // With no shared server, this phone's bank alerts (or the merchant)
       // are the only source of a report — give that a button.
-      const mark = local && p.status === 'PENDING'
+      const mark = local && !closed && p.status === 'PENDING'
         ? '<div class="slot-actions"><button type="button" class="btn btn-ghost btn-sm slot-btn" ' +
-          'onclick="gwMarkPaid(' + p.partNo + ')">Mark paid</button></div>'
+          'onclick="gwMarkPaid(' + p.partNo + ')">Report payment</button></div>'
         : '';
       return `<div class="macct sm">
         <div class="macct-n">${p.partNo}</div>
         <div class="macct-body">
-          <div class="macct-upi">₹${Number(p.amount).toLocaleString('en-IN')} → ${esc(p.accountVpa)}</div>
+          <div class="macct-upi"><strong>₹${Number(p.amount).toLocaleString('en-IN')}</strong> ${esc(p.accountVpa)}</div>
           <div class="macct-tag" style="color:${tone};">${esc(_statusLabel(p.status))}${p.utr ? ' · UTR ' + esc(p.utr) : ''}${p.txnRef ? ' · Txn ' + esc(p.txnRef) : ''}</div>
         </div>
         ${mark}
@@ -1111,29 +1125,61 @@ const Gateway = (() => {
     setText('gq-observed', 'Reported ₹' + Number(order.observedAmount).toLocaleString('en-IN') +
       ' · Reconciled ₹' + Number(order.reconciledAmount).toLocaleString('en-IN'));
 
-    const hostBox = $('gq-host-link');
-    if (hostBox) {
-      // The host may have been started after the order was created, or this
-      // view was rebuilt from LocalHost (which stores no token) — share now.
-      if (local && !order.token && typeof LanHost !== 'undefined'
-          && typeof LanHost.shareOrder === 'function' && LanHost.isRunning && LanHost.isRunning()) {
-        const token = LanHost.shareOrder(order);
-        if (token) order.token = token;
-      }
-      const link = (local && typeof LanHost !== 'undefined' && order.token) ? LanHost.linkFor(order) : '';
-      hostBox.style.display = link ? '' : 'none';
-      const a = $('gq-host-url');
-      if (a) { a.textContent = link; a.onclick = (e) => { e.preventDefault(); _hostCopy(link); }; }
-    }
-
+    _renderSharing(order);
     renderSessions();
     _startClocks();
   }
 
-  function _hostCopy(link) {
-    if (!link) return;
-    if (typeof copyTextSafe === 'function') copyTextSafe(link, 'Order link copied');
-    else if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => toast('Order link copied'), () => {});
+  function _renderSharing(order) {
+    const local = isLocalHost() && order.status !== 'CANCELLED';
+    const supported = local && typeof LanHost !== 'undefined' && LanHost.available();
+    // Keep an existing payer page up to date after final reconciliation.
+    const open = order.status !== 'RECONCILED';
+    const running = supported && _hostOn();
+    if (running && !order.token) order.token = LanHost.shareOrder(order);
+    if (local && !running) order.token = '';
+    const link = open && running ? LanHost.linkFor(order) : '';
+    const start = $('gq-host-start');
+    if (start) start.style.display = open && supported && !running ? '' : 'none';
+    const box = $('gq-host-link');
+    if (box) box.style.display = link ? '' : 'none';
+    const share = $('gq-host-url');
+    const copy = $('gq-host-copy');
+    if (share) {
+      const canShare = !!(window.AndroidBridge && window.AndroidBridge.shareText);
+      share.textContent = canShare ? 'Share payment link' : 'Copy payment link';
+      share.onclick = () => _sendLink(order, canShare);
+      if (copy) {
+        copy.style.display = canShare ? '' : 'none';
+        copy.onclick = () => _sendLink(order, false);
+      }
+    }
+  }
+
+  function _sendLink(order, share) {
+    // A network change can invalidate the displayed link between polls.
+    const link = LanHost.linkFor(order);
+    if (!link) {
+      _renderSharing(order);
+      toast('Connect to Wi-Fi and start sharing again', true);
+      return;
+    }
+    if (share) {
+      try {
+        window.AndroidBridge.shareText('Open this payment request on the same Wi-Fi as the merchant. Check the UPI ID and amount before paying.\n' + link);
+        return;
+      } catch (_) { /* use the clipboard if sharing is unavailable */ }
+    }
+    copyTextSafe(link, 'Payment link copied');
+  }
+
+  async function gwStartSharing() {
+    if (!_merchantOrder || !isLocalHost()) return;
+    if (await LanHost.start()) {
+      _renderSharing(_merchantOrder);
+      if (!_merchantOrder.token) toast('Could not share this order. Use its SplitPay QR.', true);
+      else if ($('gq-host-url')) $('gq-host-url').focus();
+    }
   }
 
   async function gwRefresh() {
@@ -1162,6 +1208,7 @@ const Gateway = (() => {
   }
 
   function gwNewOrder() {
+    releaseOrderQr();
     _stopPolling();
     _merchantOrder = null;
     _sessions = [];
@@ -1366,7 +1413,7 @@ const Gateway = (() => {
     listOrders, renderOrderList, gwOpenOrders, gwLoadOrders, gwOpenOrder,
     createOrder, merchantOrder, observePart, cancelOrder, reconcile,
     renderMerchantOrder, gwSave, gwTest, gwDisconnect, gwCreateOrder,
-    gwRefresh, gwNewOrder, gwCancelOrder,
+    gwRefresh, gwNewOrder, gwCancelOrder, gwStartSharing,
     gwStatementFile, gwStatementEdited, gwPreviewStatement, gwCommitStatement, renderStatementPreview,
     gwLoadHomeTotals,
     listSessions, gwLoadSessions, renderSessions, startSlot, slotPaid, cancelSlot, _observeSlot, _closeOpenSlots,
@@ -1390,6 +1437,7 @@ function gwLoadHomeTotals(force) { return Gateway.gwLoadHomeTotals(force); }
 function gwLoadOrders()  { return Gateway.gwLoadOrders(); }
 function gwOpenOrder(id) { return Gateway.gwOpenOrder(id); }
 function gwMarkPaid(partNo)   { return Gateway.markPartPaid(partNo); }
+function gwStartSharing()    { return Gateway.gwStartSharing(); }
 function gwHostLocal()       { return Gateway.setHost('local'); }
 function gwHostServer()      { return Gateway.setHost('server'); }
 function gwStartSlot(partNo) { return Gateway.startSlot(partNo); }

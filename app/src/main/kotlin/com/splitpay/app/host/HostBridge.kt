@@ -17,13 +17,13 @@ class HostBridge(private val context: Context) {
     fun hostStatus(): String {
         val h = host
         val running = h.isRunning()
-        val address = LocalNetwork.wifiAddress() ?: ""
+        val address = LocalNetwork.wifi(context)?.address?.hostAddress ?: ""
         return JSONObject().apply {
             put("running", running)
             put("url", if (running) h.origin() else "")
             put("port", LanHost.DEFAULT_PORT)
             put("host", address)
-            put("error", if (!running && address.isBlank()) "Not on Wi-Fi — connect to a network and try again" else "")
+            put("error", if (!running && address.isBlank()) "Connect both phones to the same private Wi-Fi network." else "")
         }.toString()
     }
 
@@ -34,7 +34,11 @@ class HostBridge(private val context: Context) {
             put("running", started != null)
             put("url", started?.origin() ?: "")
             put("port", LanHost.DEFAULT_PORT)
-            put("error", if (started == null) "Not on Wi-Fi — connect to a network and try again" else "")
+            put("error", when {
+                started != null -> ""
+                LocalNetwork.wifi(context) == null -> "Connect both phones to the same private Wi-Fi network."
+                else -> "Could not start hosting. Close other hosting apps and try again."
+            })
         }.toString()
     }
 
@@ -52,6 +56,9 @@ class HostBridge(private val context: Context) {
             put("url", if (token != null) host.origin() + "/o/" + token else "")
         }.toString()
     }
+
+    @JavascriptInterface
+    fun hostCancelOrder(orderId: String) = host.markCancelled(orderId)
 
     @JavascriptInterface
     fun hostEvents(): String = host.drainEvents()

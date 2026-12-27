@@ -1,13 +1,8 @@
 # SplitPay Gateway
 
-Optional, self-hosted order backend for SplitPay. It exists for one job the
-Android app cannot do on its own: let a **merchant** create a split order, let
-the **payer** see exactly the parts the merchant planned, and let both sides
-know which parts were reported and which were reconciled against a bank
-statement.
+The Android app creates orders, displays split QRs, accepts Wi-Fi reports and matches bank statements on the phone. See [phone setup](../README.md#receive-your-first-payment-request) and [architecture](../ARCHITECTURE.md).
 
-Nothing here is required to use SplitPay. With no gateway configured the app
-behaves exactly as before: local split math, local history, no network.
+Run this optional gateway when several devices need the same order book, or when you need a web console, webhooks or bulk imports. It uses Node.js and SQLite. A laptop is one deployment option.
 
 Project-wide docs: [README](../README.md), [APP](../APP.md), [SECURITY](../SECURITY.md),
 [CONTRIBUTING](../CONTRIBUTING.md).
@@ -440,7 +435,7 @@ readers, not two writers.
 
 ## Using it from the app
 
-1. Receive mode → **Order hosting → Self-hosted gateway** → paste the gateway
+1. Receive mode → **Order storage → Self-hosted gateway** → paste the gateway
    URL, merchant ID and API key. The key is encrypted with the Android Keystore;
    it never enters the WebView.
 2. **Create order QR** creates the order server-side and shows its QR.

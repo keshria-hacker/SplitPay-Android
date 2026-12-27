@@ -8,6 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -23,6 +28,26 @@ import com.splitpay.app.MainActivity
  */
 class HostService : Service() {
 
+    private val connectivity by lazy { getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager }
+    private var monitoring = false
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) {
+            checkNetwork(network, null)
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            checkNetwork(network, properties)
+        }
+
+        private fun checkNetwork(network: Network, properties: LinkProperties?) {
+            val host = HostController.host(this@HostService)
+            val lan = host.wifi ?: return
+            if (network == lan.network && (properties == null || properties.linkAddresses.none { it.address == lan.address })) {
+                HostController.stop(this@HostService)
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -33,13 +58,25 @@ class HostService : Service() {
             return START_NOT_STICKY
         }
         val host = HostController.host(this)
+        // Only the merchant starts the socket. A queued service intent must
+        // never restart hosting after Stop or migrate it to a different LAN.
         if (!host.isRunning()) {
-            if (!host.start()) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
-        startForegroundCompat(host.origin())
+        try {
+            startForegroundCompat(host.origin())
+            if (!monitoring) {
+                val request = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build()
+                connectivity.registerNetworkCallback(request, callback)
+                monitoring = true
+                if (host.wifi != LocalNetwork.wifi(this)) HostController.stop(this)
+            }
+        } catch (_: RuntimeException) {
+            HostController.stop(this)
+        }
         return START_NOT_STICKY
     }
 
@@ -75,8 +112,14 @@ class HostService : Service() {
         }
     }
 
-    override fun onDestroy() {
+    // Android 15+ limits how long a dataSync service may run in the background.
+    override fun onTimeout(startId: Int, fgsType: Int) {
         HostController.stop(this)
+    }
+
+    override fun onDestroy() {
+        if (monitoring) connectivity.unregisterNetworkCallback(callback)
+        HostController.host(this).stop()
         super.onDestroy()
     }
 

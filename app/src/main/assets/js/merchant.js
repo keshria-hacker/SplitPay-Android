@@ -49,6 +49,7 @@ function setAppMode(mode) {
   haptic('light');
   // Pay mode resumes exactly where the payer left off (FSM is untouched).
   goTo(mode === 'receive' ? _mScreen : FSM.screen);
+  if (mode === 'receive' && _mScreen === 'm1') gwLoadHomeTotals();
 }
 
 /** Highlight the active mode; hide the switch while a payment is mid-run. */
@@ -72,6 +73,7 @@ function merchantInit() {
   _mName     = m.name;
   _mAccounts = m.accounts.slice();
   setValue('m-name', _mName);
+  $('merchant-profile').open = !_mAccounts.length;
   merchantRender();
   _mNameHint();
   syncModebar();
@@ -79,6 +81,7 @@ function merchantInit() {
 
 function merchantNameInput(el) {
   _mName = el.value;
+  merchantSummary();
   _mSave();
   _mNameHint();
 }
@@ -178,21 +181,40 @@ function merchantMakePrimary(i) {
   toast('Primary account changed');
 }
 
+function merchantSummary() {
+  const count = _mAccounts.length;
+  setText('profile-name', _mName.trim() || (count ? 'Receiving accounts' : 'Set up receiving'));
+  setText('profile-count', !count ? 'Add your first UPI ID' :
+    count === 1 ? _mAccounts[0] : _mAccounts[0] + ' + ' + (count - 1) + ' more');
+}
+
+function merchantFinish() {
+  if (getValue('m-vpa').trim()) {
+    merchantAdd();
+    if (getValue('m-vpa').trim()) return;
+  }
+  const profile = $('merchant-profile');
+  profile.open = false;
+  profile.querySelector('summary').focus();
+  profile.closest('.wrap').scrollTop = 0;
+}
+
 function merchantRender() {
   const n    = _mAccounts.length;
   const full = n >= MAX_MERCHANT_UPIS;
 
   setText('m-count', n + ' / ' + MAX_MERCHANT_UPIS);
-  setHtml('m-pips', Array.from({ length: MAX_MERCHANT_UPIS },
-    (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join(''));
-
+  merchantSummary();
+  if (!n) $('merchant-profile').open = true;
+  toggleVis('profile-done', n > 0);
+  toggleVis('business-qr', n > 0);
   const vpa = $('m-vpa'), btn = $('m-add-btn');
   if (vpa) { vpa.disabled = full; vpa.placeholder = full ? 'Limit reached' : 'name@bank'; }
   if (btn) btn.disabled = full;
   ['m-scan-btn', 'm-gal-btn'].forEach(id => toggleClass(id, 'dis', full));
 
   if (!n) {
-    setHtml('m-list', `<div class="m-empty">No accounts yet.<br>Add up to ${MAX_MERCHANT_UPIS} UPI IDs — they all go into one QR.</div>`);
+    setHtml('m-list', '');
     return;
   }
   setHtml('m-list', _mAccounts.map((v, i) => `
@@ -295,9 +317,9 @@ function checkNotificationAccess() {
   if (window.AndroidBridge && window.AndroidBridge.isNotificationAccessGranted) {
     const granted = AndroidBridge.isNotificationAccessGranted();
     if (granted) {
-      banner.innerHTML = '<span style="color:var(--ok);font-weight:bold;">● Auto-Verify Active:</span> Monitoring incoming bank alerts on this device';
+      banner.innerHTML = '<span style="color:var(--ok);font-weight:bold;">Bank alerts on.</span> Monitoring incoming bank alerts on this device';
     } else {
-      banner.innerHTML = '⚡ <strong>Enable Auto-Verify:</strong> Auto-detect customer payments in real-time. <button class="btn btn-sm btn-pri" style="margin-left:8px;padding:4px 10px;font-size:0.75rem;" onclick="AndroidBridge.openNotificationAccessSettings()">Enable</button>';
+      banner.innerHTML = '<strong>Bank alerts</strong> Get notified of possible payments. Check your statement to confirm. <button class="btn btn-sm btn-pri" style="margin-left:8px;padding:4px 10px;font-size:0.75rem;" onclick="AndroidBridge.openNotificationAccessSettings()">Enable</button>';
     }
   } else {
     banner.style.display = 'none';
@@ -363,12 +385,12 @@ function _mPoster() {
   cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = '#191D25'; ctx.lineWidth = 6;
+  ctx.strokeStyle = '#151515'; ctx.lineWidth = 6;
   ctx.strokeRect(20, 20, W - 40, H - 40);
 
   // Title — shrink until it fits
   const title = UpiQr.fitName(_mName) || 'Scan to pay';
-  ctx.fillStyle = '#191D25'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#151515'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   let px = 60;
   do { ctx.font = `700 ${px}px Georgia, "Noto Sans Devanagari", serif`; px -= 2; }
   while (ctx.measureText(title).width > W - PAD * 2 && px > 24);
@@ -383,7 +405,7 @@ function _mPoster() {
   ctx.font = '600 34px Georgia, serif';
   ctx.fillText('Scan with any UPI app', W / 2, capY);
   if (n > 1) {
-    ctx.fillStyle = '#6A7384';
+    ctx.fillStyle = '#575757';
     ctx.font = '400 28px Georgia, serif';
     ctx.fillText('SplitPay users can split across ' + n + ' accounts', W / 2, capY + 46);
   }

@@ -38,7 +38,7 @@ npm start       # gateway at http://localhost:8080
 ```
 
 To build and run the actual Android app you'll need Android Studio (or
-the command line with JDK 17) — see the **Building** section in
+the command line with JDK 25 for the Gradle daemon) — see the **Building** section in
 [README.md](README.md).
 
 ## Project conventions
@@ -127,9 +127,14 @@ introducing new ones:
 
 ## Testing your change
 
+Read [Architecture](ARCHITECTURE.md) before changing the host. For a phone test, start with no saved accounts, enter an amount, add two accounts, then reopen Receive. Check that the amount survives setup and the business profile collapses. On trusted Wi-Fi, share a request with a second phone, open the link, cancel the order and refresh the link. Check that leaving Wi-Fi stops the service. No money transfer is needed for these checks.
+
+For visual changes test light and dark themes, 320 px width, enlarged text and long UPI IDs. Use the neutral tokens in CSS and Android resources. Keep explicit status labels. The browser suite checks large gallery images, QR reuse and cancellation using a simulated bridge. It cannot verify Android permissions or LAN binding.
+
+
 The native side has `app/src/test/kotlin/com/splitpay/app/util/UpiResponseParserTest.kt`
-(`./gradlew testDebugUnitTest`), which covers Kotlin-side UPI response
-parsing. The gateway under `server/` has a committed suite with no
+(`bash gradlew testDebugUnitTest`), which covers Kotlin-side UPI response
+parsing and the UTF-8 HTTP response length. The gateway under `server/` has a committed suite with no
 dependencies beyond Node 22.13+ — run it from `server/`:
 
 ```bash

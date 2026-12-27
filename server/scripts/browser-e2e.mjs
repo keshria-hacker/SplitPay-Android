@@ -358,6 +358,27 @@ try {
     return 'local order host wired';
   });
 
+  await step('first-time setup preserves a request and returning merchants see saved accounts', async () => {
+    const setup = await cdp.eval(`(async () => {
+      setAppMode('receive');
+      const el = id => document.getElementById(id);
+      const profile = el('merchant-profile');
+      const firstVisit = profile.open;
+      profile.open = false;
+      setValue('gw-amt', '4500');
+      await gwCreateOrder();
+      const prompted = profile.open && document.activeElement === el('m-vpa');
+      setValue('m-vpa', 'browser@bank');
+      merchantAdd();
+      merchantFinish();
+      merchantInit();
+      return { firstVisit, prompted, amount: el('gw-amt').value, collapsed: !profile.open,
+        account: el('profile-count').textContent, qrVisible: el('business-qr').style.display !== 'none' };
+    })()`);
+    assert.deepEqual(setup, { firstVisit: true, prompted: true, amount: '4500', collapsed: true,
+      account: 'browser@bank', qrVisible: true });
+  });
+
   await step('a request created on the phone hands its plan to a payer offline', async () => {
     const flow = await cdp.eval(`(async () => {
       Storage.merchant = { name: 'Browser Traders', accounts: ['browser@bank', 'second@bank'] };
@@ -394,6 +415,40 @@ try {
     return 'local plan round-trip';
   });
 
+  await step('a large gallery photo decodes the same order and refresh reuses its QR', async () => {
+    const result = await cdp.eval(`(async () => {
+      const qr = document.getElementById('gq-canvas');
+      const expected = Gateway.merchantOrder().orderUri;
+      const originalPaint = _mPaintQr;
+      let repaints = 0;
+      try {
+        _mPaintQr = (...args) => { repaints++; originalPaint(...args); };
+        Gateway.renderMerchantOrder();
+      } finally { _mPaintQr = originalPaint; }
+      const photo = document.createElement('canvas');
+      photo.width = 3200;
+      photo.height = 2400;
+      const ctx = photo.getContext('2d');
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, 3200, 2400);
+      ctx.drawImage(qr, 600, 200, 2000, 2000);
+      const file = await new Promise(resolve => photo.toBlob(resolve));
+      const originalScan = handleScan;
+      const originalDecode = jsQR;
+      let dimensions;
+      try {
+        jsQR = (pixels, w, h) => { dimensions = [w, h]; return originalDecode(pixels, w, h); };
+        const scanned = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error('gallery decode timed out')), 8000);
+          handleScan = data => { clearTimeout(timeout); resolve(data); };
+          scanUpload({ files: [file], value: '' });
+        });
+        return { matches: scanned === expected, dimensions, repaints };
+      } finally { handleScan = originalScan; jsQR = originalDecode; }
+    })()`);
+    assert.deepEqual(result, { matches: true, dimensions: [1600, 1200], repaints: 0 });
+  });
+
   await step('the phone-hosted order runs its own slot and reports a part', async () => {
     const local = await cdp.eval(`(async () => {
       gwOpenOrders();
@@ -423,6 +478,65 @@ try {
     assert.equal(local.reconciled, 0, 'an alert never reconciles');
     assert.equal(local.slots, 3);
     return 'local slots + report';
+  });
+
+  await step('Wi-Fi sharing starts on an open request and shares only its order link', async () => {
+    const result = await cdp.eval(`(async () => {
+      let running = false, shared = '', copied = '', revoked = '';
+      const status = () => JSON.stringify({ running, url: running ? 'http://192.168.1.4:8787' : '' });
+      window.SplitPayHost = {
+        hostStatus: status,
+        hostStart() { running = true; return status(); },
+        hostStop() { running = false; return status(); },
+        hostShareOrder: id => JSON.stringify({ token: 'test-' + id }),
+        hostEvents: () => '[]',
+        hostCancelOrder(id) { revoked = id; },
+      };
+      window.AndroidBridge = {
+        shareText(text) { shared = text; },
+        copyToClipboard(text) { copied = text; },
+      };
+      const el = id => document.getElementById(id);
+      const original = Gateway.merchantOrder();
+      LanHost.renderHostCard();
+      Gateway.renderMerchantOrder();
+      const startVisible = el('gq-host-start').style.display !== 'none';
+      await gwStartSharing();
+      el('gq-host-url').click();
+      el('gq-host-copy').click();
+      const other = await Gateway.createOrder(4000, 'Another order');
+      Gateway.applyHostEvents([{type: 'claim', orderId: other.id, partNo: 2}]);
+      const statusOther = LocalHost.get(other.id).parts[1].status;
+      const statusOpen = LocalHost.get(original.id).parts[1].status;
+      await Gateway.cancelOrder(other.id);
+      LanHost.stop();
+      Gateway.renderMerchantOrder();
+      const stopped = el('gq-host-link').style.display === 'none' && !running;
+      delete window.AndroidBridge;
+      delete window.SplitPayHost;
+      LanHost.renderHostCard();
+      Gateway.renderMerchantOrder();
+      return { startVisible, shared, copied, id: original.id, revoked, otherId: other.id, statusOther, statusOpen, stopped };
+    })()`);
+    assert.ok(result.startVisible);
+    assert.equal(result.copied, 'http://192.168.1.4:8787/o/test-' + result.id);
+    assert.ok(result.shared.includes(result.copied));
+    assert.equal(result.statusOther, 'OBSERVED');
+    assert.equal(result.statusOpen, 'PENDING');
+    assert.equal(result.revoked, result.otherId);
+    assert.ok(result.stopped);
+  });
+
+  await step('a cancelled request no longer displays a payable QR or report controls', async () => {
+    const closed = await cdp.eval(`(async () => {
+      await Gateway.cancelOrder(Gateway.merchantOrder().id);
+      await gwRefresh();
+      const hidden = id => getComputedStyle(document.getElementById(id)).display === 'none';
+      return Gateway.merchantOrder().status === 'CANCELLED' &&
+        ['gq-code', 'gq-management', 'gq-cancel', 'gq-host-start', 'gq-host-link'].every(hidden) &&
+        !document.querySelector('#gq-parts button');
+    })()`);
+    assert.equal(closed, true);
   });
 
   await step('the statement-import controls exist in the merchant sheet', async () => {

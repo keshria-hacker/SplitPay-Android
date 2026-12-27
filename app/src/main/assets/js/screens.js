@@ -17,6 +17,7 @@ function upiTab(t) {
   haptic('light');
   ['scan', 'type'].forEach(x => {
     toggleClass('t-' + x, 'on', x === t);
+    setAttr('t-' + x, 'aria-selected', String(x === t));
     toggleClass('tp-' + x, 'on', x === t);
   });
   if (t === 'type') _renderUpiHistory();

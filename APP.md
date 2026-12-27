@@ -16,14 +16,11 @@ Everything runs on the device. There is no account, no analytics and no SplitPay
 
 ## 1. The problem it solves
 
-NPCI charges merchants an MDR of roughly **0.4% on UPI payments above ₹2,000**, capped at ₹300. A payment of ₹1,999 or less attracts none. SplitPay takes one large total and turns it into several separate UPI transactions, each at or below ₹1,999, so the merchant keeps the full amount.
+A merchant can receive one bill across multiple accounts. SplitPay plans separate transfers of up to ₹1,999 each. For example, ₹4,500 becomes three ₹1,500 payments. With two accounts, the default assignment is first, second, first.
 
-Consequences worth understanding before using it:
+Each transfer counts toward the bank’s limits. Check transaction history before retrying. Fee examples are illustrative and depend on the merchant’s provider.
 
-- These are **several real transactions**, not one. Your bank's daily count/amount limits and anti-fraud rules apply to each.
-- The saving belongs to the **merchant**, not the payer. A payer splitting a bill does not personally receive the 0.4%.
-- SplitPay estimates the saving; the actual MDR rule is set by regulators and can change. The ₹300 cap and 0.4% rate are constants in `state.js` (`MDR_RATE`, `MDR_THRESHOLD`, `MDR_CAP`).
-- No part can repair a failed payment. If a part fails, the app records it and lets you retry or finish partially. Always check the UPI app's transaction history.
+For a component map and data flow see [Architecture](ARCHITECTURE.md).
 
 ---
 
@@ -41,7 +38,7 @@ Consequences worth understanding before using it:
 - Pause, skip, retry, mark done, or cancel at any point.
 - Fall back to a **payment QR** for a part when a UPI app rejects the direct intent.
 - Confirm each part yourself after returning from the UPI app.
-- See a receipt with per-part ✓/✕, the MDR saved, and share or copy it.
+- See a receipt with per-part ✓/✕, an estimated fee difference, and share or copy it.
 - Repeat any past payment from the Dashboard.
 - Resume or discard an interrupted run: the unfinished run is saved on the device and offered again at the next open.
 
@@ -52,7 +49,7 @@ Consequences worth understanding before using it:
 - Reorder accounts so any one is the **primary** account.
 - Generate **one QR** that contains every account.
 - Share the QR as a print-ready PNG poster, save it to `Pictures/SplitPay`, or copy the underlying link.
-- Optionally enable **Auto-Verify** (Android Notification Access) to detect incoming bank/UPI credit notifications and show a live list of observed credits.
+- Optionally enable **Bank alerts** (Android Notification Access) to detect incoming bank/UPI credit notifications and show a live list of observed credits.
 - **Order hosting:** create a payment request for an amount and show its QR. By default it is hosted **on this phone** — the plan, its parts, its **payment slots** (one attempt at a time per receiving account, with 5-minute / 30-second countdowns) and statement matching all run in the app, and the QR carries the plan so the payer needs no connection. Turn on **Host on this phone** and a payer on the same Wi-Fi can also open the request in any browser at `http://<phone-ip>:8787/o/<token>` and report a part they paid (an alert, not settlement). A merchant who wants one order book across devices can instead host the optional `server/` gateway: the same screen then creates the order server-side, and adds CSV/TSV import, the `/admin` console, webhooks and a payer page. Either way a second screen lists recent orders and today's **Claimed / Reported / Reconciled** totals. The gateway console also adds **group bills** — one merchant bill split between named people, each with a private `/o/<token>` payer page that works in any browser and with the SplitPay app — plus **Reports**, an IST date-ranged daily close with a part-level CSV export. The gateway runs on a PC or on an Android phone with Termux; see [`server/docs/SELF-HOST.md`](server/docs/SELF-HOST.md).
 
 ### Dashboard
@@ -116,7 +113,7 @@ A finite state machine (`statemachine.js`) enforces this order. Illegal jumps �
 - Integer rupees only, ₹1 to ₹10,000 (`AMT_MAX`). Paise are floored to avoid rounding drift.
 - Quick chips: ₹2,000 / ₹3,000 / ₹5,000 / ₹7,500 / ₹10,000.
 - The last used amount is pre-filled; the field has a clear (×) button.
-- A debounced hint shows how many parts the amount needs and the MDR fee avoided.
+- A debounced hint shows how many parts the amount needs.
 - Enter advances to the plan.
 
 ### Step 3 — Plan
@@ -197,19 +194,19 @@ Every generated plain merchant QR is logged to Receive history as a **creation**
 
 #### Order hosting — this phone (default), Host on this phone (Wi-Fi), or a gateway
 
-1. **Receive → Order hosting** picks the host. **This phone** needs no setup; **Self-hosted gateway** saves the gateway URL, merchant ID and API key. The key is encrypted with the Android Keystore and used only by native code; the WebView sees `{url, merchantId, connected}`. **Host on this phone (same Wi-Fi)** is an independent switch, off by default: it starts a small HTTP server on the phone's Wi-Fi address — port 8787 — kept alive by a foreground service, and every hosted order gets a LAN link for a payer on the same network.
+1. **Receive → Order storage** picks the host. **This phone** needs no setup; **Self-hosted gateway** saves the gateway URL, merchant ID and API key. The key is encrypted with the Android Keystore and used only by native code; the WebView sees `{url, merchantId, connected}`. **Host on this phone (same Wi-Fi)** is an independent switch, off by default: it starts a small HTTP server on the phone's Wi-Fi address — port 8787 — kept alive by a foreground service, and every hosted order gets a LAN link for a payer on the same network.
 2. The merchant home shows **today's Claimed / Reported / Reconciled** totals (today in the device's timezone; the phone's order book is read directly, a gateway is cached for a minute, and **Refresh today** forces a read) plus the business name and account editor.
-3. **Payment request → Create order QR** plans the parts (₹1–₹1,999 each, ≤ ₹10,000) and assigns them across the receiving accounts. On this phone the plan goes into the QR itself (`spq`), so a SplitPay payer loads it offline; on a gateway the QR carries a short order token and the payer fetches the plan.
+3. **Request payment → Create order QR** plans the parts (₹1–₹1,999 each, ≤ ₹10,000) and assigns them across the receiving accounts. On this phone the plan goes into the QR itself (`spq`), so a SplitPay payer loads it offline; on a gateway the QR carries a short order token and the payer fetches the plan.
 4. **Orders** lists recent orders (amount, time, reconciled parts, status). Opening one shows its parts with their evidence, UTR and transaction reference, its **Payment slots**, and refreshes while it is on screen.
 5. **Reconcile from a bank statement** lives on that order screen: paste `amount UTR` lines (on a gateway, or choose the bank's CSV/TSV export instead, 256 KB limit), tap **Preview matches**, and see green/amber/grey rows — will match, ambiguous (with the candidate part numbers), unmatched — plus a count of unreadable rows. Only **Match N parts** writes anything.
 6. On a gateway, the same operations plus enrollment, account editing, a webhook delivery log with replay, and a CSV export are available in its server-rendered console at `/admin` — no terminal needed.
 7. On a gateway, the order QR's token also opens a **payer page** (`/o/<token>`): the plan, a claim form and, after claiming, a receipt. It is server-rendered, needs no JavaScript, and is for a payer who does not have SplitPay installed. Those claims are the same alert-level evidence as in-app claims.
 
-With **this phone** as host there is no shared server, so a payer's confirmation cannot travel back **unless Host on this phone is on**: then a payer on the same Wi-Fi can open `http://<phone-ip>:8787/o/<token>` in any browser, pay a part via its UPI link and report it (optional 12-digit UTR). That report arrives on the phone as an alert and moves the part to **Reported**; **Mark paid** re-syncs the order so the payer's open page shows it. Either way only pasted statement lines (or gateway reconciliation) become **Reconciled**.
+With **this phone** as host there is no shared server, so a payer's confirmation cannot travel back **unless Host on this phone is on**: then a payer on the same Wi-Fi can open `http://<phone-ip>:8787/o/<token>` in any browser, pay a part via its UPI link and report it (optional 12-digit UTR). That report arrives on the phone as an alert and moves the part to **Reported**; **Report payment** re-syncs the order so the payer's open page shows it. Either way only pasted statement lines (or gateway reconciliation) become **Reconciled**.
 
 ##### Host on this phone (same Wi-Fi)
 
-- **Receive → Order hosting → Host on this phone → Start hosting** binds the phone's Wi-Fi address on port 8787. The panel shows the LAN URL with a **Copy** button, and a foreground-service notification ("SplitPay is hosting orders") keeps the server alive in the background and offers **Stop hosting**.
+- **Receive → Start Wi-Fi sharing** starts the Android listener on port 8787. Open a request and tap **Share payment link** or **Copy link**. Send that order-specific link only to the customer. Stop sharing from Receive or the service notification. If the Wi-Fi address changes, restart sharing and send the new link.
 - The payer page (`/o/<token>`) is plain HTML + CSS with no JavaScript, a strict CSP, `no-store` caching and framing refused — the same design as the gateway's payer page. It lists the parts, offers a `Pay ₹X` UPI button per unpaid part and a claim form; after submitting, a banner confirms the report or explains the error.
 - Reports are alerts. A reconciled part is not offered and cannot be claimed; a UTR already on another part is refused (`REFERENCE_ALREADY_USED`); a repeat report that adds nothing is silent.
 - Cross-site form posts are refused (`Origin`/`Sec-Fetch-Site`), request lines and form bodies are size-capped, and the order registry is bounded (newest 50 in `SharedPreferences` under `lanOrders`).
@@ -413,7 +410,7 @@ Both return arrows land back in `bridge.js`: `onUpiResult(status, raw, attemptId
 | Default UPI app picker, clear data | `assets/js/settings.js`, `util/UpiAppCatalog.kt` |
 | UPI launch behavior and result parsing | `webview/UpiLauncher.kt`, `MainActivity.kt`, `util/UpiResponseParser.kt` |
 | Native bridge surface | `bridge/AndroidBridge.kt` |
-| Auto-verify notifications | `service/PaymentNotificationService.kt`, `assets/js/bridge.js`, `assets/js/merchant.js`, `assets/js/gateway.js` |
+| Bank alert notifications | `service/PaymentNotificationService.kt`, `assets/js/bridge.js`, `assets/js/merchant.js`, `assets/js/gateway.js` |
 | On-phone orders, slots, statement matching | `assets/js/local.js`, `assets/js/upiqr.js` |
 | Host on this phone (Wi-Fi payer page) | `host/LanHost.kt`, `host/HostBridge.kt`, `host/HostService.kt`, `assets/js/host.js` |
 | Gateway calls, orders, statement import | `assets/js/gateway.js`, `net/GatewayClient.kt` |
