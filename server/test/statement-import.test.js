@@ -13,7 +13,7 @@ import { createServer } from 'node:http';
 
 import { createGatewayApp } from '../src/app.js';
 import { openDatabase } from '../src/db.js';
-import { parseStatement, MAX_CSV_BYTES, MAX_STATEMENT_ROWS } from '../src/statement-parser.js';
+import { parseStatement, prioritizeReferences, MAX_CSV_BYTES, MAX_STATEMENT_ROWS } from '../src/statement-parser.js';
 import { MAX_RECONCILE_ENTRIES } from '../src/orders.js';
 
 const ADMIN = 'test-admin-token';
@@ -286,4 +286,50 @@ test('a statement larger than 256 KB is refused', async t => {
 
   assert.equal(res.status, 400, JSON.stringify(res.json));
   assert.equal(res.json.code, 'STATEMENT_TOO_LARGE');
+});
+
+test('positive debit rows, unclear directions and shifted columns cannot pass as credits', () => {
+  const split = parseStatement('Debit Amount,Credit Amount,Ref\n600,,123456789012\n,800,123456789013');
+  assert.deepEqual(split.entries.map(e => e.amountPaise), [80000]);
+  const typed = parseStatement('Amount,Dr/Cr,Ref\n500,DR,123456789012\n800,Cr,123456789013\n300,?,\n100,Cr');
+  assert.equal(typed.skipped, 1);
+  assert.equal(typed.warnings.length, 2);
+  assert.deepEqual(typed.entries.map(e => e.amountPaise), [80000]);
+  assert.throws(() => parseStatement('Debit Amount,UTR\n100,123456789012'), /No amount column/);
+});
+
+test('a merchant cannot match the same UTR across two different orders', async t => {
+  const { base } = await startGateway(t);
+  const key = await merchant(base);
+  const a = await order(base, key, '500', 1);
+  const b = await order(base, key, '500', 1);
+  const match = id => api(base, '/api/v1/orders/' + id + '/reconcile', {
+    method: 'POST', key, body: { csv: 'Amount,UTR\n500,123456789012' },
+  });
+  assert.equal((await match(a.id)).json.matched.length, 1);
+  const second = await match(b.id);
+  assert.equal(second.json.unmatched[0].reason, 'REFERENCE_ALREADY_USED');
+  assert.equal(second.json.order.parts[0].status, 'PENDING');
+});
+
+test('a 201-credit file is accepted but competing credits need a matching reported UTR', async t => {
+  const { base } = await startGateway(t);
+  const key = await merchant(base);
+  const bill = await order(base, key, '500', 1);
+  const csv = ['Amount,UTR', '500,123456789012', '500,123456789013', ...Array(199).fill('300,')].join('\n');
+  const result = await api(base, '/api/v1/orders/' + bill.id + '/reconcile', {
+    method: 'POST', key, body: { csv },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.json.matched.length, 0);
+  assert.equal(result.json.ambiguous.length, 2);
+  assert.equal(result.json.unmatched.length, 199);
+});
+
+test('a known UTR is reserved before assessing the remaining equal credits', () => {
+  const rows = parseStatement('Amount,Ref\n500,123456789012\n500,123456789013').entries;
+  const ordered = prioritizeReferences(rows, [{ amountPaise: 50000, utr: '123456789013' }]);
+  assert.deepEqual(ordered.map(e => e.line), [3, 2]);
+  assert.equal(ordered.some(e => e.repeatedAmount), false);
+  assert.equal(prioritizeReferences(rows, []).every(e => e.repeatedAmount), true);
 });

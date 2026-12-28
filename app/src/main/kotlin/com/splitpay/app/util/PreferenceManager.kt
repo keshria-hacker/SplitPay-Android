@@ -91,9 +91,12 @@ class PreferenceManager private constructor(private val prefs: SharedPreferences
     // ─── On-phone order host (LAN) ─────────────────────────────────
 
     /** Orders shared with the on-phone LAN host, as a JSON object keyed by order id. */
-    var lanOrders: String
+    val lanOrders: String
         get() = prefs.getString(KEY_LAN_ORDERS, "") ?: ""
-        set(value) = prefs.edit { putString(KEY_LAN_ORDERS, value) }
+
+    // Called only from the HTTP worker and WebView bridge threads.
+    fun saveLanOrders(value: String): Boolean =
+        prefs.edit().putString(KEY_LAN_ORDERS, value).commit()
 
     // ─── Onboarding ───────────────────────────────────────────────
 

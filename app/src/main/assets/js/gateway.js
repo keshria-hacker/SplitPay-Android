@@ -81,6 +81,7 @@ const Gateway = (() => {
   function setHost (mode) {
     if (mode !== 'local' && mode !== 'server') return;
     try { localStorage.setItem(HOST_KEY, mode); } catch { /* session-only */ }
+    _clearStatement();
     _merchantOrder = null;
     _sessions = [];
     _sessionsAt = 0;
@@ -167,6 +168,7 @@ const Gateway = (() => {
     const bridge = native();
     if (bridge) bridge.gatewayClearConfig();
     _cfg = { url: '', merchantId: '', connected: false };
+    _clearStatement();
     _merchantOrder = null;
     _sessions = [];
     _sessionsAt = 0;
@@ -369,7 +371,7 @@ const Gateway = (() => {
    * The host stores them (one per claim); the order's parts are refreshed
    * from the same store so a report shows up without a manual reload.
    */
-  function _drainHostClaims() {
+  function _pendingHostClaims() {
     if (typeof LanHost === 'undefined' || typeof LanHost !== 'object') return [];
     if (typeof window.SplitPayHost === 'undefined' || !window.SplitPayHost) return [];
     try {
@@ -379,25 +381,36 @@ const Gateway = (() => {
   }
 
   /**
-   * Apply every payer claim the host drained to the phone's own order book:
+   * Apply every payer claim the host delivered to the phone's own order book:
    * the part moves to OBSERVED with the payer's UTR, exactly as if the
    * merchant had marked it. Still an alert — reconciliation stays separate.
    */
   function _applyHostClaims(eventsArg) {
     const events = Array.isArray(eventsArg) ? eventsArg.filter(e => e && e.type === 'claim')
-      : _drainHostClaims();
+      : _pendingHostClaims();
     // The queue belongs to all shared orders, even when the merchant has
     // moved to another order or is using a gateway for new requests.
     let changed = false;
+    const accepted = [];
     for (const ev of events) {
       try {
         const order = LocalHost.get(ev.orderId);
         const part = order.parts.find(p => p.partNo === Number(ev.partNo));
-        if (order.status === 'CANCELLED' || !part || part.status !== 'PENDING') continue;
-        LocalHost.observe(order.id, part.partNo, ev.utr || '');
-        changed = true;
-        toast('Customer reported part ' + part.partNo + '. Check your bank.');
-      } catch (_) { /* the order may have been removed on this device */ }
+        if (!part || (ev.eventId && Number(ev.amountPaise) !== part.amountPaise)) continue;
+        if (order.status !== 'CANCELLED' && (part.status === 'PENDING' ||
+            (part.status === 'OBSERVED' && ev.utr && !part.utr))) {
+          LocalHost.observe(order.id, part.partNo, ev.utr || '');
+          changed = true;
+          toast('Customer reported part ' + part.partNo + '. Check your bank.');
+        }
+        if (ev.eventId) accepted.push(ev.eventId);
+      } catch (err) {
+        if (err.code === 'STORAGE_WRITE') toast(err.message, true);
+      }
+    }
+    if (accepted.length) {
+      try { window.SplitPayHost?.hostAckEvents(JSON.stringify(accepted)); }
+      catch (_) { /* unacknowledged reports will be replayed */ }
     }
     if (changed && isLocalHost()) {
       _refreshHostedOrder();
@@ -406,7 +419,7 @@ const Gateway = (() => {
     }
   }
 
-  /** Entry point for host.js: apply events it drained from the LAN host. */
+  /** Entry point for host.js: apply events read from the LAN host. */
   function applyHostEvents(events) { _applyHostClaims(events); }
 
   /**
@@ -474,6 +487,7 @@ const Gateway = (() => {
     const today = new Date().toDateString();
     const totals = { claimed: 0, observed: 0, reconciled: 0 };
     orders.forEach(o => {
+      if (o.status === 'CANCELLED') return;
       const d = new Date(o.createdAt);
       if (isNaN(d.getTime()) || d.toDateString() !== today) return;
       totals.observed += Number(o.observedPaise || 0) / 100;
@@ -537,7 +551,9 @@ const Gateway = (() => {
     return 'var(--warn)';
   }
 
-  function renderOrderList(orders) {
+  let _orderLimit = 25;
+  function renderOrderList(orders, limit) {
+    if (limit) _orderLimit = limit;
     if (Array.isArray(orders)) _orders = orders;
     if (!$('ol-list')) return;
 
@@ -550,7 +566,29 @@ const Gateway = (() => {
     setText('ol-count', _orders.length ? String(_orders.length) : '—');
     _paintTodayTotals();
 
-    setHtml('ol-list', _orders.map(o => {
+    const query = ($('ol-query')?.value || '').trim().toLowerCase();
+    const amount = Number(query.replace(/[₹,]/g, ''));
+    const filter = $('ol-filter')?.value;
+    const results = _orders.filter(o => {
+      const open = !['CANCELLED', 'RECONCILED'].includes(o.status);
+      const review = (o.parts || []).some(p => p.status !== 'PENDING' && p.status !== 'RECONCILED');
+      if (filter === 'review' ? !open || !review :
+          filter === 'waiting' ? !open || review : filter && filter !== o.status) return false;
+      const contains = value => String(value || '').toLowerCase().includes(query);
+      return !query || Number(o.amount) === amount || contains(o.note) || contains(o.id) ||
+        (o.parts || []).some(p => contains(p.utr) || contains(p.accountVpa));
+    });
+    const more = $('ol-more');
+    if (more) {
+      more.style.display = results.length > _orderLimit ? '' : 'none';
+      more.dataset.limit = String(_orderLimit + 25);
+    }
+    if (query || filter) setText('ol-count', results.length + ' of ' + _orders.length);
+    if (!results.length && _orders.length) {
+      setHtml('ol-list', '<p class="m-hint" role="status">No matching orders. Try another amount or select All orders.</p>');
+      return;
+    }
+    setHtml('ol-list', results.slice(0, _orderLimit).map(o => {
       const meta = [
         _orderTime(o.createdAt),
         Number(o.partsReconciled || 0) + '/' + Number(o.partsCount || 0) + ' reconciled',
@@ -610,6 +648,7 @@ const Gateway = (() => {
   function gwOpenOrder(id) {
     const picked = _orders.find(o => o.id === id);
     if (!picked) return;
+    _clearStatement();
     _merchantOrder = isLocalHost() ? LocalHost.get(id) : picked;
     _sessions = [];
     _sessionsAt = 0;
@@ -661,9 +700,12 @@ const Gateway = (() => {
     const source = payload || {};
     if (isLocalHost()) {
       if (source.csv) {
-        return Promise.reject(Object.assign(
-          new Error('Statement files need the laptop gateway — paste the credit lines here'),
-          { code: 'NO_FILE_IMPORT' }));
+        return import('./bank/statement-parser.js').then(({ parseStatement, prioritizeReferences }) => {
+          const { entries, warnings, skipped } = parseStatement(source.csv);
+          const rows = prioritizeReferences(entries, LocalHost.get(orderId).parts);
+          const result = rows.length ? LocalHost.reconcile(orderId, rows, dryRun) : { matched: [] };
+          return { ...result, warnings, skipped };
+        });
       }
       return Promise.resolve().then(() => LocalHost.reconcile(orderId, source.entries || [], dryRun));
     }
@@ -956,8 +998,8 @@ const Gateway = (() => {
       }
     }
     if (fields) fields.style.display = local ? 'none' : '';
-    const fileLabel = $('gq-file-label');
-    if (fileLabel) fileLabel.style.display = local ? 'none' : '';
+    setText('gq-privacy', local ? 'This phone reads the file offline.' :
+      'Preview sends the statement to your connected gateway.');
     if (card) card.style.display = canHostOrders() ? '' : 'none';
     const tag = $('gw-order-tag');
     if (tag) tag.textContent = local ? 'this phone' : 'gateway';
@@ -1026,6 +1068,7 @@ const Gateway = (() => {
     if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
     try {
       const order = await Gateway.createOrder(r.value, getValue('gw-note'));
+      _clearStatement();
       _merchantOrder = order;
       _sessions = [];
       _sessionsAt = 0;
@@ -1064,7 +1107,7 @@ const Gateway = (() => {
       alert.dataset.order = order.id;
     }
     const closed = order.status === 'CANCELLED' || order.status === 'RECONCILED';
-    toggleVis('gq-cancel', !closed);
+    toggleVis('gq-cancel', !closed && !order.partsReconciled);
     toggleVis('gq-management', !closed);
     // An offline plan always contains every part. Sharing it again can
     // prompt a second payment for a part that was already reported.
@@ -1225,6 +1268,7 @@ const Gateway = (() => {
   function gwNewOrder() {
     releaseOrderQr();
     _stopPolling();
+    _clearStatement();
     _merchantOrder = null;
     _sessions = [];
     _sessionsAt = 0;
@@ -1238,6 +1282,7 @@ const Gateway = (() => {
       : confirm('Cancel this order?');
     if (!ok) return;
     try {
+      _clearStatement();
       _merchantOrder = await Gateway.cancelOrder(_merchantOrder.id);
       await _closeOpenSlots();
       renderMerchantOrder();
@@ -1259,9 +1304,9 @@ const Gateway = (() => {
       if (!/^\d{1,7}(\.\d{1,2})?$/.test(amountToken)) {
         throw new Error('Line ' + (i + 1) + ': expected "amount [UTR]"');
       }
-      let utr = '';
-      for (const token of tokens.slice(1)) {
-        if (/^\d{12}$/.test(token)) { utr = token; break; }
+      const utr = tokens[1];
+      if (tokens.length > 2 || (utr && !/^\d{12}$/.test(utr))) {
+        throw new Error('Line ' + (i + 1) + ' needs an amount and an optional 12-digit UTR');
       }
       return { amountRupees: amountToken, utr: utr || undefined };
     });
@@ -1269,6 +1314,8 @@ const Gateway = (() => {
 
   // ─── STATEMENT IMPORT ─────────────────────────────────────────────
 
+  let _preview = null;
+  let _revision = 0;
   let _statement = null;          // { csv } once a file is chosen
 
   function _statementSource() {
@@ -1277,10 +1324,11 @@ const Gateway = (() => {
   }
 
   function gwStatementFile(input) {
-    if (isLocalHost()) { toast('Paste the credit lines here — file import needs the laptop gateway', true); return; }
-    if (!isConnected()) { toast('Connect the gateway first', true); return; }
+    if (!canHostOrders()) { toast('Connect the gateway first', true); return; }
     const file = input && input.files && input.files[0];
     if (!file) return;
+    _clearStatement();
+    const revision = _revision;
     if (file.size > 256 * 1024) {
       toast('That file is larger than 256 KB', true);
       input.value = '';
@@ -1288,6 +1336,7 @@ const Gateway = (() => {
     }
     const reader = new FileReader();
     reader.onload = () => {
+      if (revision !== _revision) return;
       _statement = { csv: String(reader.result || '') };
       setValue('gq-reconcile', '');
       setText('gq-file-note', file.name + ' · ' + Math.max(1, Math.round(file.size / 1024)) + ' KB');
@@ -1299,7 +1348,8 @@ const Gateway = (() => {
 
   /** Editing the paste box means the chosen file is no longer the source. */
   function gwStatementEdited() {
-    if (!_statement) return;
+    _revision++;
+    _preview = null;
     _statement = null;
     setText('gq-file-note', 'Using the pasted lines.');
     setHtml('gq-preview', '');
@@ -1333,22 +1383,25 @@ const Gateway = (() => {
     matched.forEach(m => rows.push(_previewRow('var(--ok)',
       _rupeesPaise(m.amountPaise) + ' → part ' + m.partNo,
       'will reconcile' + (m.utr ? ' · UTR ' + esc(m.utr) : ''))));
-    ambiguous.forEach(a => {
+    ambiguous.slice(0, 25).forEach(a => {
       const candidates = a.candidates || [];
       rows.push(_previewRow('var(--warn, #b45309)',
         _rupeesPaise(a.amountPaise),
-        'ambiguous — parts ' + (candidates.length ? candidates.join(', ') : 'match by amount')));
+        a.repeatedAmount || candidates.length === 1 ? 'Several credits have this amount. Check the UTR.' :
+          'ambiguous — parts ' + (candidates.length ? candidates.join(', ') : 'match by amount')));
     });
-    unmatched.forEach(u => rows.push(_previewRow('var(--ink3)',
+    unmatched.slice(0, 25).forEach(u => rows.push(_previewRow('var(--ink3)',
       _rupeesPaise(u.amountPaise),
-      'no open part matches')));
-    warnings.forEach(w => rows.push(_previewRow('var(--warn, #b45309)',
+      u.reason === 'REFERENCE_ALREADY_USED' ? 'UTR already matched' : 'no open part matches')));
+    warnings.slice(0, 25).forEach(w => rows.push(_previewRow('var(--warn, #b45309)',
       'Line ' + esc(w.line), esc(w.message))));
 
     setHtml('gq-preview', rows.join(''));
     setText('gq-preview-summary', matched.length + ' will match · ' + ambiguous.length +
       ' ambiguous · ' + unmatched.length + ' unmatched' +
-      (warnings.length ? ' · ' + warnings.length + ' unreadable' : ''));
+      (warnings.length ? ' · ' + warnings.length + ' unreadable' : '') +
+      (result.skipped ? ' · ' + result.skipped + ' skipped' : '') +
+      (Math.max(warnings.length, unmatched.length, ambiguous.length) > 25 ? ' · First 25 per issue shown' : ''));
 
     const btn = $('gq-commit-btn');
     if (btn) {
@@ -1366,12 +1419,18 @@ const Gateway = (() => {
     try { source = _statementSource(); }
     catch (err) { toast(err.message, true); return; }
 
+    const revision = ++_revision;
+    _preview = null;
+    const id = _merchantOrder.id;
     const btn = $('gq-preview-btn');
     if (btn) { btn.disabled = true; btn.textContent = 'Reading…'; }
     try {
       const result = await Gateway.reconcile(_merchantOrder.id, source, { dryRun: true });
+      if (revision !== _revision || id !== _merchantOrder?.id) return;
+      _preview = { id, source, revision, matches: JSON.stringify(result.matched) };
       renderStatementPreview(result);
     } catch (err) {
+      if (revision !== _revision) return;
       toast(err.message, true);
       setHtml('gq-preview', '');
       setText('gq-preview-summary', '');
@@ -1383,6 +1442,8 @@ const Gateway = (() => {
   }
 
   function _clearStatement() {
+    _revision++;
+    _preview = null;
     _statement = null;
     setValue('gq-reconcile', '');
     setText('gq-file-note', '');
@@ -1404,7 +1465,18 @@ const Gateway = (() => {
     const btn = $('gq-commit-btn');
     if (btn) { btn.disabled = true; btn.textContent = 'Matching…'; }
     try {
-      const result = await Gateway.reconcile(_merchantOrder.id, source, { dryRun: false });
+      const preview = _preview;
+      _preview = null;
+      if (!preview || preview.id !== _merchantOrder.id ||
+          JSON.stringify(source) !== JSON.stringify(preview.source)) throw new Error('Preview this statement first');
+      const check = await Gateway.reconcile(preview.id, source, { dryRun: true });
+      if (preview.revision !== _revision) return;
+      if (!check.matched.length || preview.matches !== JSON.stringify(check.matched)) {
+        throw new Error('The order changed. Preview the matches again.');
+      }
+      const result = await Gateway.reconcile(preview.id, source, { dryRun: false });
+      _ordersAt = 0;
+      if (preview.id !== _merchantOrder?.id) return;
       _merchantOrder = result.order;
       renderMerchantOrder();
       _clearStatement();
@@ -1413,7 +1485,7 @@ const Gateway = (() => {
       toast('Reconciled ' + matched + (ambiguous ? ' · ' + ambiguous + ' ambiguous' : ''), !matched && !ambiguous);
     } catch (err) {
       toast(err.message, true);
-      if (btn) { btn.disabled = false; btn.textContent = 'Match parts'; }
+      if (btn) { btn.disabled = true; btn.textContent = 'Match parts'; }
     }
   }
 

@@ -217,10 +217,8 @@ const LocalHost = (() => {
       const part = order.parts.find(p => p.partNo === partNo);
       if (!part) throw _err('No such part', 'NO_PART');
       if (part.status === 'RECONCILED') return _view(order);
-      if (part.status !== 'OBSERVED') {
-        part.status = 'OBSERVED';
-        if (utr) part.utr = String(utr).slice(0, 35);
-      }
+      part.status = 'OBSERVED';
+      if (utr && !part.utr) part.utr = String(utr).slice(0, 35);
       _closeSlotFor(order, partNo, 'OBSERVED_SUCCESS');
       return _view(order);
     });
@@ -229,6 +227,7 @@ const LocalHost = (() => {
   function cancel (id) {
     return _edit(id, order => {
       if (order.cancelled) throw _err('Order is already cancelled', 'ALREADY_CANCELLED');
+      if (order.parts.some(p => p.status === 'RECONCILED')) throw _err('This request has bank matches and cannot be cancelled', 'ALREADY_RECONCILED');
       order.cancelled = true;
       order.sessions.forEach(s => {
         if (OPEN.includes(s.status)) s.status = 'CANCELLED';
@@ -358,7 +357,8 @@ const LocalHost = (() => {
    * candidate is reported as ambiguous and left untouched.
    */
   function reconcile (id, entries, dryRun) {
-    const order = _find(id);
+    const book = _read();
+    const order = book.find(o => o.id === id);
     if (!order) throw _err('That order is not on this phone', 'NOT_FOUND');
     if (order.cancelled) throw _err('This order is cancelled', 'ORDER_CLOSED');
     if (!Array.isArray(entries) || !entries.length) throw _err('Paste at least one statement line');
@@ -367,13 +367,23 @@ const LocalHost = (() => {
     const ambiguous = [];
     const unmatched = [];
     const taken = new Set();
+    const booked = new Set();
+    for (const bill of book) {
+      for (const part of bill.parts) {
+        if (part.status === 'RECONCILED' && part.utr) booked.add(part.utr);
+      }
+    }
 
     for (const entry of entries) {
       const rupees = Number(String(entry.amountRupees || '').replace(/,/g, ''));
-      const paise = Math.round(rupees * 100);
+      const paise = entry.amountPaise == null ? Math.round(rupees * 100) : Number(entry.amountPaise);
+      if (!Number.isSafeInteger(paise) || paise <= 0) throw _err('Check the credit amount');
       const utr = entry.utr ? String(entry.utr) : '';
 
+      if (utr && !/^\d{12}$/.test(utr)) throw _err('UTR must have 12 digits', 'INVALID_UTR');
       let candidates = order.parts.filter(p =>
+        (!p.utr || !utr || p.utr === utr) &&
+        (!entry.accountVpa || p.accountVpa.toLowerCase() === entry.accountVpa.trim().toLowerCase()) &&
         (p.status === 'PENDING' || p.status === 'OBSERVED') &&
         p.amountPaise === paise && !taken.has(p.partNo));
 
@@ -382,8 +392,18 @@ const LocalHost = (() => {
         if (exact.length === 1) candidates = exact;
       }
 
+      if (entry.repeatedAmount && candidates.length && !(utr && candidates[0].utr === utr)) {
+        ambiguous.push({ amountPaise: paise, candidates: candidates.map(p => p.partNo), repeatedAmount: true });
+        continue;
+      }
       if (candidates.length === 1) {
         const part = candidates[0];
+        const reference = utr || part.utr;
+        if (reference && booked.has(reference)) {
+          unmatched.push({ amountPaise: paise, reason: 'REFERENCE_ALREADY_USED' });
+          continue;
+        }
+        if (reference) booked.add(reference);
         taken.add(part.partNo);
         matched.push({ partNo: part.partNo, amountPaise: part.amountPaise, utr: utr || part.utr || '' });
         if (!dryRun) {
@@ -398,7 +418,7 @@ const LocalHost = (() => {
       }
     }
 
-    if (!dryRun) _put(order);
+    if (!dryRun && matched.length) _write(book);
     const view = _view(order);
     return dryRun
       ? { matched, ambiguous, unmatched, warnings: [], order: view }

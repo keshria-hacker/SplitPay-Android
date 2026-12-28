@@ -135,9 +135,9 @@ A finite state machine (`statemachine.js`) enforces this order. Illegal jumps �
 **Auto mode**
 
 1. `runPart(i)` builds the link for part `i` and points the "Pay" control at it.
-2. Tapping Pay either hands the link to `payWithUpi(link, attemptId)` on the native bridge (Manual mode, Turbo chaining) or lets the WebView's `upi://` navigation be intercepted by `SplitPayWebViewClient`.
-3. Both routes end in `UpiLauncher`, which opens the UPI app with an **explicit package** (if a default is set) and **awaits the result**.
-4. On return, the app shows a confirmation sheet. After the first part, Turbo marks each part done automatically once you return, unless the UPI app reported an explicit result (that still opens the sheet); non-turbo runs a 3-second countdown before the next part.
+2. Tapping Pay records an attempt and calls the native `payWithUpi(link, attemptId)` bridge. Repeated taps during an attempt are ignored. A browser uses a UPI link.
+3. Android opens the preferred UPI app or an app picker. Closing the picker before launch releases the attempt.
+4. On return, compare the amount and recipient with your bank history. **Still pending** keeps this part open. Tapping Pay again opens the review sheet. Choose **Paid** only after checking. Turbo can open the next part after confirmation. An unfinished run is available for up to 24 hours on this device.
 5. You can Pause, Skip, Mark Done, Retry, or Show QR for the current part at any time.
 
 **Manual mode**
@@ -203,8 +203,8 @@ Every generated plain merchant QR is logged to Receive history as a **creation**
 1. **Receive → Order storage** picks the host. **This phone** needs no setup; **Self-hosted gateway** saves the gateway URL, merchant ID and API key. The key is encrypted with the Android Keystore and used only by native code; the WebView sees `{url, merchantId, connected}`. **Host on this phone (same Wi-Fi)** is an independent switch, off by default: it starts a small HTTP server on the phone's Wi-Fi address — port 8787 — kept alive by a foreground service, and every hosted order gets a LAN link for a payer on the same network.
 2. The merchant home shows **today's Claimed / Reported / Reconciled** totals (today in the device's timezone; the phone's order book is read directly, a gateway is cached for a minute, and **Refresh today** forces a read) plus the business name and account editor.
 3. **Request payment → Create order QR** plans the parts (₹1–₹1,999 each, ≤ ₹10,000) and assigns them across the receiving accounts. On this phone the plan goes into the QR itself (`spq`), so a SplitPay payer loads it offline; on a gateway the QR carries a short order token and the payer fetches the plan.
-4. **Orders** lists recent orders (amount, time, reconciled parts, status). Opening one shows its parts with their evidence, UTR and transaction reference, its **Payment slots**, and refreshes while it is on screen.
-5. **Reconcile from a bank statement** lives on that order screen: paste `amount UTR` lines (on a gateway, or choose the bank's CSV/TSV export instead, 256 KB limit), tap **Preview matches**, and see green/amber/grey rows — will match, ambiguous (with the candidate part numbers), unmatched — plus a count of unreadable rows. Only **Match N parts** writes anything.
+4. **Orders** shows 25 requests at a time. Search by amount, note, order ID, UPI ID or UTR. Choose **Needs review** for open bills with reported parts. Today’s totals exclude cancelled requests. Open a matching request to inspect individual transfers.
+5. Open **Reconcile from a bank statement**. Choose a CSV or TSV (256 KB, 1,000 credits) or paste up to 200 lines of `amount UTR`. The 12-digit UTR is optional. A file stays on this phone in local mode. In gateway mode the server receives the file at preview. Check the date, amount, receiving account and reference in your bank history before choosing **Match**. If multiple credits have the same amount, look up the correct UTR first. Edits require a fresh preview. Without a UTR, an amount alone cannot identify a credit across orders.
 6. On a gateway, the same operations plus enrollment, account editing, a webhook delivery log with replay, and a CSV export are available in its server-rendered console at `/admin` — no terminal needed.
 7. On a gateway, the order QR's token also opens a **payer page** (`/o/<token>`): the plan, a claim form and, after claiming, a receipt. It is server-rendered, needs no JavaScript, and is for a payer who does not have SplitPay installed. Those claims are the same alert-level evidence as in-app claims.
 

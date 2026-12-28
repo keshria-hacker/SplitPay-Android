@@ -23,8 +23,8 @@ android {
         // an already-installed build; versionName is the human-facing version
         // and must be kept in step with the two chips in index.html's About
         // screen (they are hardcoded) and with the release tag on GitHub.
-        versionCode   = 6
-        versionName   = "1.3.2"
+        versionCode   = 7
+        versionName   = "1.3.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -142,16 +142,23 @@ abstract class BundleGuide : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val readme: RegularFileProperty
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val bankModules: ConfigurableFileCollection
     @get:OutputDirectory
     abstract val output: DirectoryProperty
 
     @TaskAction
     fun bundle() {
+        bankModules.forEach { module ->
+            module.copyTo(output.file("js/bank/" + module.name).get().asFile, overwrite = true)
+        }
         readme.get().asFile.copyTo(output.file("README.md").get().asFile, overwrite = true)
     }
 }
 androidComponents.onVariants { variant ->
     val guide = tasks.register<BundleGuide>("bundle${variant.name.replaceFirstChar { it.uppercase() }}Guide") {
+        bankModules.from(rootProject.file("server/src/statement-parser.js"), rootProject.file("server/src/money.js"))
         readme.set(rootProject.layout.projectDirectory.file("README.md"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(guide, BundleGuide::output)

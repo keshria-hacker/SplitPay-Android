@@ -51,6 +51,7 @@ object UpiLauncher {
     fun launch(activity: Activity, upiUrl: String, attemptId: String = "") {
         activity.runOnUiThread {
             val uri = Uri.parse(upiUrl)
+            fun notLaunched() { (activity as? MainActivity)?.onUpiNotLaunched(attemptId) }
 
             // ── Route 1: explicit launch to the user's preferred UPI app ──
             val preferred = UpiAppCatalog.resolvePreferred(activity)
@@ -77,9 +78,10 @@ object UpiLauncher {
                         val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
                             setPackage(chosen.packageName)
                         }
-                        tryStart(activity, explicit, attemptId)
+                        if (!tryStart(activity, explicit, attemptId)) notLaunched()
                     }
-                    .setNegativeButton(activity.getString(R.string.cancel), null)
+                    .setNegativeButton(activity.getString(R.string.cancel)) { _, _ -> notLaunched() }
+                    .setOnCancelListener { notLaunched() }
                     .show()
                 return@runOnUiThread
             }
@@ -87,6 +89,7 @@ object UpiLauncher {
             // ── Route 3: fallback system chooser if no catalog app found ──
             val chooser = Intent(Intent.ACTION_VIEW, uri)
             if (!tryStart(activity, chooser, attemptId)) {
+                notLaunched()
                 showAppDialog(activity) {
                     setTitle(activity.getString(R.string.no_upi_app_title))
                     setMessage(activity.getString(R.string.no_upi_app_message))

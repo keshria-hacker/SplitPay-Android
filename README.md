@@ -102,8 +102,8 @@ For a deeper walkthrough of the payment flow, the internals and the hard limits,
 
 #### Order hosting (no server needed by default)
 - **This phone** is the default host. **Receive → Create order QR** creates payment requests entirely in the app: the amount is split into ≤ ₹1,999 parts and spread across your saved accounts, and the QR carries the whole plan (`spq`). A SplitPay payer reads that plan **offline** — parts and accounts are read-only, because those are the transactions the merchant will check. Other UPI apps still just pay the primary account.
-- **Phone orders support local reconciliation.** A bank alert matching a unique amount in the open order, or **Report payment** on the order screen, marks a part **Reported — alert only**. Paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
-- **Orders** lists the requests kept on this device with today's **Claimed / Reported / Reconciled** totals, and each order shows its parts, UTRs and statement matching.
+- **Phone orders support local reconciliation.** A bank alert matching a unique amount in the open order, or **Report payment** on the order screen, marks a part **Reported — alert only**. Choose a CSV or TSV from your bank, or paste `amount UTR` lines to preview matches and mark parts **Reconciled**; ambiguous amounts are shown with their candidate parts and never guessed. A payer's own confirmation stays on their phone — with no shared server there is nothing for it to report to — unless **Wi-Fi sharing** is on, when a payer on the same Wi-Fi can report a part from a browser page; either way that report is only an alert and this phone's evidence is what counts.
+- **Orders** lets you search by note, order ID, amount, UPI ID or bank reference. Choose **Needs review** for open requests with reported credits. The list shows requests kept on this device with today's **Claimed / Reported / Reconciled** totals, and each order shows its parts, UTRs and statement matching.
 - **Wi-Fi sharing** lets a customer open a payment request without installing SplitPay. No computer or account is needed.
 
   1. Open **Receive**, enter your business name and add your UPI IDs. Put your main ID first.
@@ -213,7 +213,7 @@ If SplitPay is useful, [star the repository](https://github.com/keshria-hacker/S
 **Step 3 — Plan.** The app computes the **minimum number of parts** `⌈total / 1999⌉`; you can raise it (max 200). Choose **Equal** or **Random** amounts, edit any part inline, and the sum-check bar turns green only when `Σ parts === total` and every part is within `[₹1, ₹1,999]`. **If the payee is a multi-account merchant**, each part also gets a receiving-account picker, defaulting to a balanced-by-amount assignment across all the merchant's accounts (biggest parts placed first, always onto whichever account has received the least so far); a "one part per account" shortcut and per-part manual overrides are both available.
 
 **Step 4 — Execute.**
-- *Auto-Run*: builds a `upi://pay?...` link per part — routed to the part's assigned account for multi-account merchants — and sets it as the "Open UPI App" link's `href`; navigating that link is intercepted by `SplitPayWebViewClient.shouldOverrideUrlLoading` and handed to `launchUpiIntent()`, which opens the installed UPI app. When you return, `visibilitychange` (+ a native `onVisReturn()` nudge from `MainActivity`) triggers the confirm sheet. **Turbo** chains parts back-to-back; otherwise a 3-2-1 countdown runs. You can **Pause**, **Skip**, **Mark Done**, **Show QR**, or **Retry** any part.
+- *Auto-Run* hands each part to the selected UPI app. On return, check your transaction history and choose **Paid**, **Failed** or **Still pending**. Turbo opens the next transfer after confirmation. With Turbo off, a countdown prepares the next part for you to open.
 - *Manual*: a ledger list where each part unlocks only after the previous one is marked paid/failed — each row shows its destination account (for multi-account merchants) and has Pay / Show-QR / Done actions.
 
 **Step 5 — Done.** Receipt with per-part ✓/✕ and destination account, illustrative fee estimate, share or copy.
@@ -506,7 +506,7 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 | Property | Value |
 |----------|-------|
 | Release stage | **Beta — under active development** |
-| App version | 1.3.2 (versionCode 6) |
+| App version | 1.3.3 (versionCode 7) |
 | Min Android | 7.0 (API 24) |
 | Target Android | 16 (API 36) |
 | Architecture | Single Activity + WebView shell + native bridge |
@@ -524,6 +524,15 @@ Contributions are welcome! Full guidance — project conventions, what to test b
 A short record of notable fixes and behaviour changes, newest first. The
 full history is in `git log`; this section exists so the cross-references
 elsewhere in these docs have somewhere to point.
+
+### SplitPay BETA v1.3.3 (development build 7)
+
+- Review each payment after returning from a UPI app. **Still pending** leaves it open. Check the bank history before retrying. Returning to the app or resuming an interrupted payment never marks it paid.
+- Find a request under **Receive → Orders**. Today's totals exclude cancellations and stay unchanged as you filter.
+- Open **Reconcile from a bank statement** and choose a CSV or TSV of up to 256 KB and 1,000 credits. **This phone** reads the file offline. A connected gateway receives the file for preview. Review the amounts, UTRs and receiving account before tapping **Match**. A statement is only as reliable as its source.
+- The Wi-Fi host retries delivery of saved customer reports when the app reopens. A report does not confirm receipt.
+
+The GitHub download above tracks the latest published release. This development build uses a separate debug app and its own data.
 
 ### SplitPay BETA v1.3.2 (development build 6)
 

@@ -236,8 +236,15 @@ The host has the following properties:
   same UTR cannot sit on two parts, and a repeat claim that adds nothing is
   silent. Reports remain alerts: only statement reconciliation marks a part
   `RECONCILED`.
-- **Bounded storage.** The shared order registry keeps the newest 50 orders
-  in `SharedPreferences` (`lanOrders`).
+- **Bounded storage.** The shared order registry keeps up to 50 orders
+  in `SharedPreferences` (`lanOrders`). Unacknowledged reports are protected
+  from eviction. If every entry has a pending report, sharing another
+  order waits until the app processes them.
+- **Statement privacy.** In phone mode the file is parsed locally. The
+  order book stores matched references and amounts. Gateway mode sends
+  the statement to the configured gateway on preview. Reference checks
+  cover the current phone book or gateway merchant. They cannot identify
+  a credit across separate books or reliably deduplicate rows without UTRs.
 
 ## Known limitations (not vulnerabilities, but worth knowing)
 

@@ -36,8 +36,6 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
     private var server: ServerSocket? = null
     private var thread: Thread? = null
     private val running = AtomicBoolean(false)
-    private val events = ArrayDeque<JSONObject>()
-    private val eventsLock = Any()
     private val orderLock = Any()
 
     @Volatile private var boundHost: String = ""
@@ -92,8 +90,11 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         return try { if (raw.isBlank()) JSONObject() else JSONObject(raw) } catch (_: Exception) { JSONObject() }
     }
 
-    private fun saveOrders(obj: JSONObject) {
-        prefs.lanOrders = obj.toString()
+    private fun saveOrders(obj: JSONObject) = prefs.saveLanOrders(obj.toString())
+
+    private fun partsOf(order: JSONObject): List<JSONObject> {
+        val parts = order.optJSONArray("parts") ?: return emptyList()
+        return (0 until parts.length()).mapNotNull { parts.optJSONObject(it) }
     }
 
     /**
@@ -107,6 +108,21 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         synchronized(orderLock) {
             val all = orders()
             val existing = all.optJSONObject(orderId)
+            // A page refresh can carry an older snapshot than the HTTP worker.
+            if (existing != null) {
+                val old = partsOf(existing).associateBy { it.optInt("partNo") }
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    val prior = old[part.optInt("partNo")] ?: continue
+                    if (prior.optString("status") == "RECONCILED" ||
+                        (prior.optString("status") == "OBSERVED" && part.optString("status") == "PENDING")
+                    ) parts.put(i, prior)
+                    else if (prior.has("eventId")) {
+                        part.put("eventId", prior.getString("eventId"))
+                        if (part.optString("utr").isBlank()) part.put("utr", prior.optString("utr"))
+                    }
+                }
+            }
             val token = existing?.optString("token", "")?.takeIf { it.isNotBlank() }
                 ?: UUID.randomUUID().toString().replace("-", "")
             val order = JSONObject().apply {
@@ -119,14 +135,18 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
                 put("cancelled", existing?.optBoolean("cancelled", false) ?: false)
                 put("createdAt", existing?.optLong("createdAt") ?: System.currentTimeMillis())
             }
+            // The open order refreshes every four seconds. Avoid a synchronous
+            // preferences write when the visible payment page hasn't changed.
+            if (existing != null && existing.toString() == order.toString()) return token
             all.put(orderId, order)
-            // Keep the store bounded; the newest 50 orders are enough.
+            // Limit the registry to 50 links without dropping pending reports.
             while (all.length() > 50) {
-                val oldest = all.keys().asSequence().minByOrNull { all.getJSONObject(it).optLong("createdAt") } ?: break
+                val oldest = all.keys().asSequence()
+                    .filter { key -> key != orderId && partsOf(all.getJSONObject(key)).none { it.has("eventId") } }
+                    .minByOrNull { all.getJSONObject(it).optLong("createdAt") } ?: return null
                 all.remove(oldest)
             }
-            saveOrders(all)
-            return token
+            return if (saveOrders(all)) token else null
         }
     }
 
@@ -139,19 +159,41 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         }
     }
 
-    /** Events the payer triggered since the last call (one per claim). */
-    fun drainEvents(): String {
-        synchronized(eventsLock) {
-            val out = JSONArray()
-            while (events.isNotEmpty()) out.put(events.removeFirst())
-            return out.toString()
+    // A report and its delivery ID share one write. Reading never consumes it.
+    fun pendingEvents(): String = synchronized(orderLock) {
+        val all = orders()
+        val out = JSONArray()
+        for (key in all.keys()) {
+            for (part in partsOf(all.getJSONObject(key))) {
+                if (!part.has("eventId")) continue
+                out.put(JSONObject().apply {
+                    put("eventId", part.getString("eventId"))
+                    put("type", "claim")
+                    put("orderId", key)
+                    put("partNo", part.getInt("partNo"))
+                    put("utr", part.optString("utr"))
+                    put("amountPaise", part.getLong("amountPaise"))
+                })
+            }
         }
+        out.toString()
     }
 
-    private fun pushEvent(event: JSONObject) {
-        synchronized(eventsLock) {
-            events.addLast(event)
-            while (events.size > 50) events.removeFirst()
+    fun ackEvents(raw: String) {
+        val ids = try { JSONArray(raw) } catch (_: Exception) { return }
+        val accepted = (0 until ids.length()).map { ids.optString(it) }.toSet()
+        synchronized(orderLock) {
+            val all = orders()
+            var changed = false
+            for (key in all.keys()) {
+                for (part in partsOf(all.getJSONObject(key))) {
+                    if (part.has("eventId") && part.getString("eventId") in accepted) {
+                        part.remove("eventId")
+                        changed = true
+                    }
+                }
+            }
+            if (changed) saveOrders(all)
         }
     }
 
@@ -262,6 +304,7 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         if (utr.isNotEmpty() && !Regex("^\\d{12}$").matches(utr)) {
             return redirect(out, "/o/$token?err=INVALID_UTR")
         }
+        val original = order.toString()
         val parts = order.optJSONArray("parts") ?: JSONArray()
         var found = false
         var settled = false
@@ -276,10 +319,12 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
             found = true
             if (p.optString("status") == "RECONCILED") { settled = true; continue }
             val already = p.optString("status") == "OBSERVED"
-            val addsUtr = utr.isNotEmpty() && p.optString("utr") != utr
+            val addsUtr = utr.isNotEmpty() && p.optString("utr").isBlank()
+            if (already && utr.isNotEmpty() && !addsUtr && p.optString("utr") != utr) clash = true
             if (!already || addsUtr) {
                 p.put("status", "OBSERVED")
                 if (utr.isNotEmpty()) p.put("utr", utr)
+                p.put("eventId", UUID.randomUUID().toString())
                 changed = true
             }
         }
@@ -290,25 +335,17 @@ class LanHost(private val context: Context, private val port: Int = DEFAULT_PORT
         // claimPart, so the merchant is not re-alerted for the same claim.
         if (!changed) return redirect(out, "/o/$token?claimed=1")
         order.put("parts", parts)
-        if (!saveOrderInPlace(order)) return redirect(out, "/o/$token?err=ORDER_CANCELLED")
-        pushEvent(JSONObject().apply {
-            put("type", "claim"); put("orderId", order.optString("id"));
-            put("partNo", partNo); put("utr", utr); put("amountPaise", order.optLong("amountPaise"))
-        })
-        return redirect(out, "/o/$token?claimed=1")
-    }
-
-    // Never let an in-flight claim undo a cancellation or resurrect an evicted link.
-    private fun saveOrderInPlace(order: JSONObject): Boolean = synchronized(orderLock) {
-        val all = orders()
-        val id = order.optString("id")
-        val current = all.optJSONObject(id) ?: return@synchronized false
-        if (current.optBoolean("cancelled") || current.optString("token") != order.optString("token")) {
-            return@synchronized false
+        // Compare the entire order under the lock so a late claim cannot undo
+        // cancellation, reconciliation, or the acknowledgement of another part.
+        val saved = synchronized(orderLock) {
+            val all = orders()
+            val id = order.getString("id")
+            if (all.optJSONObject(id)?.toString() != original) false
+            else saveOrders(all.put(id, order))
         }
-        all.put(id, order)
-        saveOrders(all)
-        true
+        if (!saved) return sendResponse(out, 409, "text/html; charset=utf-8",
+            errorPage("Report not saved", "Refresh this page and check the part. Do not pay again."))
+        return redirect(out, "/o/$token?claimed=1")
     }
 
     private fun isCrossSite(origin: String, fetchSite: String): Boolean {

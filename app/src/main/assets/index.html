@@ -376,7 +376,7 @@
     <div class="turbo-row" id="turbo-row">
       <div>
         <div class="turbo-title">Turbo Auto-Next</div>
-        <div class="turbo-desc">Skip confirmation between consecutive parts.</div>
+        <div class="turbo-desc">Open the next part after you confirm payment.</div>
       </div>
       <label class="sw" aria-label="Turbo mode toggle">
         <input type="checkbox" id="turbo-chk" checked>
@@ -417,7 +417,7 @@
     <div class="psub"  id="a-psub">of ₹0 total</div>
     <div class="pto" id="a-pto" style="display:none;">Paying to <b id="a-pto-val">—</b></div>
 
-    <a id="a-link" class="openbtn" onclick="onOpen()">
+    <a id="a-link" class="openbtn" onclick="onOpen(event)">
       <span id="a-link-txt">Open UPI App</span>
       <svg class="icn" style="display:inline-block;" aria-hidden="true"><use href="#ic-arr-r"/></svg>
     </a>
@@ -783,14 +783,15 @@
 
       <details class="m-details">
         <summary>Reconcile from a bank statement</summary>
-        <p class="m-hint">Upload the CSV/TSV your bank exports, or paste one line per credit: <code>amount UTR</code>. UTR is optional but resolves equal-amount parts.</p>
+        <p class="m-hint">Choose a CSV or TSV from your bank, or paste one credit per line. Enter the amount and, if available, the 12-digit bank reference (UTR). Check the date, account and reference before matching.</p>
+        <p class="m-hint" id="gq-privacy">This phone reads the file offline.</p>
         <label class="btn btn-ghost btn-sm btn-full" id="gq-file-label" for="gq-csv" style="margin-bottom:10px;">
           <svg class="icn icn-sm" style="display:inline-block;" aria-hidden="true"><use href="#ic-img"/></svg> Choose statement file
         </label>
         <input type="file" id="gq-csv" accept=".csv,.tsv,text/csv,text/tab-separated-values"
                onchange="gwStatementFile(this)" style="display:none;">
         <p class="m-hint" id="gq-file-note" style="margin:0 0 4px;"></p>
-        <textarea id="gq-reconcile" rows="4" inputmode="numeric" oninput="gwStatementEdited()"
+        <textarea id="gq-reconcile" rows="4" aria-label="Credit amounts and bank references" oninput="gwStatementEdited()"
                   placeholder="1666 123456789012"
                   style="width:100%;padding:12px;border:1.5px solid var(--bdr);border-radius:10px;background:var(--card);color:var(--ink);font-family:'Space Mono',monospace;font-size:0.9rem;"></textarea>
         <button class="btn btn-ghost btn-full btn-sm" id="gq-preview-btn" onclick="gwPreviewStatement()" style="margin-top:10px;">
@@ -829,11 +830,21 @@
     </div>
     <p class="m-stat-cap">Today</p>
     <div class="m-strip" id="ol-summary"></div>
+    <div class="order-tools">
+      <input id="ol-query" type="search" placeholder="Amount, note, UPI ID or UTR" aria-label="Search by amount, note, order ID, UPI ID or bank reference" oninput="Gateway.renderOrderList(null, 25)">
+      <select id="ol-filter" aria-label="Filter orders" onchange="Gateway.renderOrderList(null, 25)">
+        <option value="">All orders</option>
+        <option value="review">Needs review</option>
+        <option value="waiting">Waiting</option>
+        <option value="RECONCILED">Reconciled</option>
+        <option value="CANCELLED">Cancelled</option>
+      </select>
+    </div>
     <p class="m-hint" id="ol-note" aria-live="polite" style="margin:14px 0;">Loading orders…</p>
     <div class="m-list" id="ol-list" role="list"></div>
+    <button id="ol-more" class="btn btn-ghost btn-full" type="button" onclick="Gateway.renderOrderList(null, Number(this.dataset.limit))" style="display:none">Show more orders</button>
     <p class="m-hint">
-      <b>Claimed</b> is the payer's word, <b>Reported</b> means this phone saw a credit
-      alert. Only <b>Reconciled</b> parts matched an imported bank statement.
+      Today’s totals cover all active and completed orders in this list. <b>Claimed</b> includes customer reports. <b>Reported</b> can include manual marks and bank alerts. Only <b>Reconciled</b> parts matched an imported bank statement.
     </p>
   </div>
 
@@ -920,6 +931,8 @@
         Paid ✓
       </button>
     </div>
+    <button class="btn btn-ghost btn-full" style="margin-top:12px" onclick="closeModal('confirm-modal')">Still pending · Check later</button>
+    <p class="m-hint">If your bank shows a pending payment, wait for the final status before paying again.</p>
   </div>
 </div>
 
@@ -1108,7 +1121,7 @@
         </div>
         <div class="about-hero-title">SplitPay</div>
         <div class="about-hero-tag">One bill, clear payment steps.</div>
-        <div class="about-version-chip">Version 1.3.2 · Built for India</div>
+        <div class="about-version-chip">Version 1.3.3 · Built for India</div>
       </div>
 
       <div class="about-section">
@@ -1486,7 +1499,7 @@
         </div>
         <div>
           <div style="font-weight:700;font-size:0.9rem;">SplitPay</div>
-          <div style="font-size:0.78rem;color:var(--ink3);margin-top:2px;">Version 1.3.2 · Made in India 🇮🇳</div>
+          <div style="font-size:0.78rem;color:var(--ink3);margin-top:2px;">Version 1.3.3 · Made in India 🇮🇳</div>
           <div style="font-size:0.74rem;color:var(--ink3);margin-top:6px;font-style:italic;">Not affiliated with NPCI, RBI, or any bank.</div>
         </div>
       </div>

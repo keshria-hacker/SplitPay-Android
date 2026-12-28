@@ -84,7 +84,8 @@ function serveAssets(port) {
       res.writeHead(403).end('no');
       return;
     }
-    const file = join(APP_ASSETS, rel);
+    const file = ['js/bank/statement-parser.js', 'js/bank/money.js'].includes(rel)
+      ? join(SERVER_ROOT, 'src', rel.slice(8)) : join(APP_ASSETS, rel);
     if (!existsSync(file) || !statSync(file).isFile()) {
       console.log(`   (404 ${path})`);
       res.writeHead(404).end('not found');
@@ -576,6 +577,62 @@ try {
     assert.equal(controls.commit, true);
     assert.equal(controls.oninput, 'gwStatementEdited()');
     return 'file picker + preview wired';
+  });
+
+  await step('offline statement review, edits, UTR search and Wi-Fi replay', async () => {
+    const replay = await cdp.eval(`(async () => {
+      gwNewOrder();
+      setValue('gw-amt', '500');
+      setValue('gw-note', 'Invoice 508');
+      await gwCreateOrder();
+      const id = Gateway.merchantOrder().id;
+      const event = { eventId:'report', type:'claim', orderId:id, amountPaise:50000,
+        partNo:1, utr:'123456789012' };
+      let ack = [];
+      window.SplitPayHost = {
+        hostStatus: () => '{"running":false}', hostEvents: () => JSON.stringify([event]),
+        hostAckEvents: ids => ack.push(...JSON.parse(ids)),
+      };
+      const proto = Object.getPrototypeOf(localStorage);
+      const write = proto.setItem;
+      proto.setItem = () => { throw new Error('Storage full'); };
+      try { LanHost.pollOnce(); } finally { proto.setItem = write; }
+      const failed = ack.length === 0 && LocalHost.get(id).parts[0].status === 'PENDING';
+      LanHost.pollOnce();
+      LanHost.pollOnce();
+      delete window.SplitPayHost;
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['Amount,Dr/Cr,UTR\\n500,Dr,123456789013\\n500,Cr,123456789012'],
+        'bank.csv', {type:'text/csv'}));
+      const input = document.getElementById('gq-csv');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change'));
+      return { failed, ack, status:LocalHost.get(id).parts[0].status };
+    })()`);
+    assert.deepEqual(replay, { failed:true, ack:['report','report'], status:'OBSERVED' });
+    await cdp.waitFor('!document.getElementById("gq-commit-btn").disabled', 'local statement preview');
+    const result = await cdp.eval(`(async () => {
+      const el = id => document.getElementById(id);
+      const summary = el('gq-preview-summary').textContent;
+      const before = Gateway.merchantOrder().reconciledPaise;
+      el('gq-reconcile').value = '500 123456789012';
+      el('gq-reconcile').dispatchEvent(new Event('input'));
+      const reset = el('gq-commit-btn').disabled;
+      await gwPreviewStatement();
+      await gwCommitStatement();
+      await gwLoadOrders();
+      el('ol-query').value = '123456789012';
+      el('ol-query').dispatchEvent(new Event('input'));
+      const found = el('ol-list').innerText.includes('Invoice 508');
+      el('ol-filter').value = 'review';
+      el('ol-filter').dispatchEvent(new Event('change'));
+      return {summary,before,reset,found,after:Gateway.merchantOrder().reconciledPaise,
+        excluded:!el('ol-list').querySelector('.ord-row')};
+    })()`);
+    assert.match(result.summary, /1 will match.*1 skipped/);
+    assert.equal(result.before, 0);
+    assert.ok(result.reset && result.found && result.excluded, JSON.stringify(result));
+    assert.equal(result.after, 50000);
   });
 
   await step('the in-app guide documents how to use payment slots', async () => {

@@ -233,3 +233,38 @@ test('discard clears the saved run', () => {
   assert.equal(run(sandbox, 'Storage.pendingRun'), null);
   assert.equal(S.resumeLock, false);
 });
+
+test('Turbo requires review on return and ignores double taps', () => {
+  const { sandbox, S, launches } = makeHarness();
+  const reviews = [];
+  sandbox.setTimeout = callback => callback();
+  sandbox.showConfirmSheet = title => reviews.push(title);
+  Object.assign(S, {
+    mode: 'auto', running: true, turbo: true, cur: 1, splits: [500, 500], total: 1000,
+    refs: ['a', 'b'], paid: [true, false], failed: [false, false],
+    paymentStatus: ['confirmed', 'pending'], evidence: [null, null],
+    upi: 'shop@bank', payees: ['shop@bank'], assign: [0, 0],
+  });
+  run(sandbox, 'onOpen();onOpen();onVisReturn();onVisReturn()');
+  assert.equal(launches.length, 1);
+  assert.equal(S.paid[1], false);
+  assert.equal(S.paymentStatus[1], 'returned');
+  assert.deepEqual(reviews, ['Check part 2']);
+});
+
+test('a pending transfer stays in review after a restart and a repeat Pay tap', () => {
+  const { sandbox, S, launches } = makeHarness();
+  const prompts = [];
+  sandbox.showConfirmSheet = title => prompts.push(title);
+  Object.assign(S, {
+    mode: 'auto', running: true, cur: 0, splits: [500, 500], total: 1000,
+    refs: ['a', 'b'], paid: [false, false], failed: [false, false],
+    paymentStatus: ['pending', 'pending'], evidence: [null, null],
+    upi: 'shop@bank', payees: ['shop@bank'], assign: [0, 0],
+  });
+  run(sandbox, 'onOpen(); restoreRunPlan(Storage.pendingRun); resumeRun(); onOpen()');
+  assert.equal(launches.length, 1);
+  assert.deepEqual(prompts, ['Check part 1', 'Check part 1']);
+  assert.equal(S.paid[0], false);
+  assert.equal(run(sandbox, 'Storage.pendingRun.parts[0].status'), 'review');
+});
