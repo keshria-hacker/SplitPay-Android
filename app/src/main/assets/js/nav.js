@@ -93,6 +93,7 @@ function showConfirmSheet(title, sub, forMode) {
 
 /** Called by the Paid / Failed buttons inside the confirm sheet. */
 function onConfirm(ok) {
+  if (document.getElementById('confirm-modal').classList.contains('hide')) return;
   closeModal('confirm-modal');
   if (S.confirmFor === 'manual') doManualConfirm(ok);
   else                           doAutoConfirm(ok);

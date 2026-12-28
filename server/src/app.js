@@ -502,7 +502,7 @@ export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLim
 
         const body = await readBody(req);
         let entries = body.entries;
-        let warnings;
+        let warnings, skipped;
         if (body.csv != null && String(body.csv).trim() !== '') {
           const csv = String(body.csv);
           if (Buffer.byteLength(csv, 'utf8') > MAX_CSV_BYTES) {
@@ -511,11 +511,12 @@ export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLim
           const parsed = parseStatement(csv);
           entries = parsed.entries;
           warnings = parsed.warnings;
+          skipped = parsed.skipped;
         }
         const reconciled = reconcileGroupBill(db, merchant.id, groupId, entries, {
-          dryRun: body.dryRun === true,
+          dryRun: body.dryRun === true, fromFile: warnings !== undefined,
         });
-        return sendJson(res, 200, warnings === undefined ? reconciled : { ...reconciled, warnings });
+        return sendJson(res, 200, warnings === undefined ? reconciled : { ...reconciled, warnings, skipped });
       }
 
       if (path === '/api/v1/orders') {
@@ -640,7 +641,7 @@ export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLim
       // reconcile
       const body = await readBody(req);
       let entries = body.entries;
-      let warnings;
+      let warnings, skipped;
 
       if (body.csv != null && String(body.csv).trim() !== '') {
         const csv = String(body.csv);
@@ -650,12 +651,13 @@ export function createGatewayApp({ db, adminToken = '', rateLimit = 240, rateLim
         const parsed = parseStatement(csv);
         entries = parsed.entries;
         warnings = parsed.warnings;
+        skipped = parsed.skipped;
       }
 
       const reconciled = reconcileOrder(db, merchant.id, orderId, entries, {
-        dryRun: body.dryRun === true,
+        dryRun: body.dryRun === true, fromFile: warnings !== undefined,
       });
-      return sendJson(res, 200, warnings === undefined ? reconciled : { ...reconciled, warnings });
+      return sendJson(res, 200, warnings === undefined ? reconciled : { ...reconciled, warnings, skipped });
     } catch (err) {
       const status = Number(err && err.statusCode) || 500;
       if (status >= 500) console.error('[gateway]', err);

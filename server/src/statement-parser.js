@@ -211,13 +211,20 @@ export function parseStatement(text) {
   // record that actually names an amount column.
   let headerIndex = -1;
   let headers = [];
+  let directionColumn = -1;
   let amountColumn = -1;
   let utrColumn = -1;
   let narrationColumn = -1;
 
   for (let i = 0; i < Math.min(records.length, 10); i++) {
     const normalized = records[i].cells.map(normalizeHeader);
-    const amount = findColumn(normalized, AMOUNT_ALIASES);
+    const directions = ['type', 'transaction type', 'dr cr', 'cr dr', 'debit credit', 'credit debit', 'dr cr indicator', 'direction'];
+    directionColumn = normalized.findIndex(h => directions.includes(h));
+    // Never infer a credit from a debit column or from the direction flag.
+    const eligible = normalized.map((h, index) =>
+      index === directionColumn || /\b(debit|dr|withdrawals?|balance)\b/.test(h) ? '' : h);
+    const dedicated = findColumn(eligible, ['credit', 'deposit', 'cr']);
+    const amount = dedicated >= 0 ? dedicated : findColumn(eligible, AMOUNT_ALIASES);
     if (amount < 0) continue;
     headerIndex = i;
     headers = normalized;
@@ -243,6 +250,18 @@ export function parseStatement(text) {
     const cells = repairAmountCells(records[i].cells, amountColumn, headers.length);
     if (!cells.some(cell => String(cell).trim() !== '')) continue;
 
+    if (cells.length !== headers.length) {
+      warnings.push({ line, message: 'Check the number of columns' });
+      continue;
+    }
+    if (directionColumn >= 0) {
+      const flag = normalizeHeader(cells[directionColumn]);
+      if (/^(dr|d|debit|withdrawal)$/.test(flag)) { skipped++; continue; }
+      if (!/^(cr|c|credit|deposit)$/.test(flag)) {
+        warnings.push({ line, message: 'Cannot tell if this is a credit' });
+        continue;
+      }
+    }
     const amount = parseAmountCell(cells[amountColumn]);
     if (amount.skip) { skipped++; continue; }
     if (amount.invalid) {
@@ -268,4 +287,23 @@ export function parseStatement(text) {
   }
 
   return { entries, warnings, skipped, headers };
+}
+
+/**
+ * Reserve known references first, regardless of file order. If two remaining
+ * rows could both explain one transfer, the merchant must choose the credit.
+ */
+export function prioritizeReferences(entries, parts) {
+  const known = new Set(parts.filter(p => p.utr).map(p => [p.amountPaise ?? p.amount_paise, p.utr].join('/')));
+  const exact = [], other = [];
+  const counts = new Map();
+  for (const row of entries) {
+    if (row.utr && known.has(row.amountPaise + '/' + row.utr)) {
+      exact.push(row);
+    } else {
+      other.push(row);
+      counts.set(row.amountPaise, (counts.get(row.amountPaise) || 0) + 1);
+    }
+  }
+  return exact.concat(other.map(row => counts.get(row.amountPaise) > 1 ? { ...row, repeatedAmount: true } : row));
 }

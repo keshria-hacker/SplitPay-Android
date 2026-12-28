@@ -241,6 +241,7 @@ class AndroidBridge(private val activity: MainActivity) {
                 ?.getQueryParameter("pa")
             if (pa == null || !pa.isValidUpi()) {
                 activity.showShortToast(activity.getString(R.string.invalid_upi_url))
+                activity.onUpiNotLaunched(attemptId.take(80))
                 return@runOnUiThread
             }
             UpiLauncher.launch(activity, link, attemptId.take(80))

@@ -61,5 +61,8 @@ class HostBridge(private val context: Context) {
     fun hostCancelOrder(orderId: String) = host.markCancelled(orderId)
 
     @JavascriptInterface
-    fun hostEvents(): String = host.drainEvents()
+    fun hostEvents(): String = host.pendingEvents()
+
+    @JavascriptInterface
+    fun hostAckEvents(ids: String) = host.ackEvents(ids)
 }

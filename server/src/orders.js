@@ -18,6 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { MAX_STATEMENT_ROWS, prioritizeReferences } from './statement-parser.js';
 import { cancelSessionsForOrder } from './sessions.js';
 import { nowIso, ORDER_STATUS, PART_STATUS, transaction } from './db.js';
 import { paiseToString, rupeesToPaise, assertTotalPaise, ValidationError } from './money.js';
@@ -554,6 +555,26 @@ export function claimPart(db, {
   return serializeOrder(db, updated, { publicView });
 }
 
+/** One reference belongs to one reconciled part across the merchant's orders and group shares. */
+export function referenceLookup(db, merchantId) {
+  const query = db.prepare(`
+    SELECT 1 FROM parts p JOIN orders o ON o.id = p.order_id
+    WHERE o.merchant_id = ? AND p.order_id <> ? AND p.status = 'RECONCILED' AND p.utr = ? LIMIT 1
+  `);
+  return (orderId, reference) => reference && query.get(merchantId, orderId, reference);
+}
+
+export function statementCandidates(parts, entry, amountPaise, utr) {
+  const open = parts.filter(p =>
+    p.status !== PART_STATUS.RECONCILED && p.amount_paise === amountPaise &&
+    (!p.utr || !utr || p.utr === utr) &&
+    (!entry.accountVpa || p.account_vpa.toLowerCase() === String(entry.accountVpa).trim().toLowerCase()));
+  const exact = utr ? open.filter(p => p.utr === utr) : [];
+  const match = exact.length === 1 ? exact[0] :
+    (open.length === 1 && !entry.repeatedAmount ? open[0] : null);
+  return { open, match };
+}
+
 /**
  * Match imported statement entries against parts. An entry reconciles a
  * part only when exactly one open part matches its amount (a UTR match
@@ -565,7 +586,7 @@ export function claimPart(db, {
  * @param {{utr?:string, amountPaise?:number, amountRupees?:string|number, accountVpa?:string}[]} entries
  * @param {{dryRun?:boolean}} [options]
  */
-export function reconcileOrder(db, merchantId, orderId, entries, { dryRun = false } = {}) {
+export function reconcileOrder(db, merchantId, orderId, entries, { dryRun = false, fromFile = false } = {}) {
   const loaded = loadOrder(db, { id: orderId });
   if (!loaded || loaded.order.merchant_id !== merchantId) throw new NotFoundError('Order not found');
   // Money for a cancelled order must not be matched back to life: the parts
@@ -577,7 +598,7 @@ export function reconcileOrder(db, merchantId, orderId, entries, { dryRun = fals
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new ValidationError('entries must be a non-empty array', 'INVALID_ENTRIES');
   }
-  if (entries.length > MAX_RECONCILE_ENTRIES) {
+  if (entries.length > (fromFile ? MAX_STATEMENT_ROWS : MAX_RECONCILE_ENTRIES)) {
     throw new ValidationError(
       `A paste may carry at most ${MAX_RECONCILE_ENTRIES} entries; import a CSV for a full statement`,
       'TOO_MANY_ENTRIES',
@@ -592,6 +613,8 @@ export function reconcileOrder(db, merchantId, orderId, entries, { dryRun = fals
   const unmatched = [];
   const ambiguous = [];
 
+  if (fromFile) entries = prioritizeReferences(entries, parts);
+  const usedElsewhere = referenceLookup(db, merchantId);
   const applyEntries = () => {
     for (const entry of entries) {
       const amountPaise = entry && entry.amountPaise != null
@@ -607,19 +630,14 @@ export function reconcileOrder(db, merchantId, orderId, entries, { dryRun = fals
         throw new ValidationError('Each statement entry needs amountPaise or amountRupees', 'INVALID_ENTRIES');
       }
 
-      const open = parts.filter(p =>
-        p.status !== PART_STATUS.RECONCILED &&
-        p.amount_paise === amountPaise &&
-        (!entry.accountVpa || p.account_vpa.toLowerCase() === String(entry.accountVpa).trim().toLowerCase()));
-
-      let match = open.length === 1 ? open[0] : null;
-      if (!match && utr) {
-        const byUtr = parts.find(p => p.utr === utr && p.status !== PART_STATUS.RECONCILED) || null;
-        if (byUtr && byUtr.amount_paise === amountPaise) match = byUtr;
-      }
-
+      const { open, match } = statementCandidates(parts, entry, amountPaise, utr);
       if (!match) {
-        (open.length > 1 ? ambiguous : unmatched).push({ amountPaise, utr, candidates: open.map(p => p.part_no) });
+        (open.length ? ambiguous : unmatched).push({ amountPaise, utr, candidates: open.map(p => p.part_no) });
+        continue;
+      }
+      const reference = utr || match.utr;
+      if (usedElsewhere(orderId, reference)) {
+        unmatched.push({ amountPaise, utr, candidates: [], reason: 'REFERENCE_ALREADY_USED' });
         continue;
       }
       if (utr) {

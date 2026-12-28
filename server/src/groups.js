@@ -18,6 +18,7 @@
  * a statement the merchant imported.
  */
 
+import { MAX_STATEMENT_ROWS, prioritizeReferences } from './statement-parser.js';
 import { cancelSessionsForOrder } from './sessions.js';
 import { nowIso, ORDER_STATUS, PART_STATUS, transaction } from './db.js';
 import { paiseToString, rupeesToPaise, assertTotalPaise, ValidationError } from './money.js';
@@ -26,7 +27,7 @@ import { randomToken } from './auth.js';
 import { enqueueWebhook } from './webhooks.js';
 import {
   ConflictError,
-  MAX_RECONCILE_ENTRIES,
+  MAX_RECONCILE_ENTRIES, referenceLookup, statementCandidates,
   NotFoundError,
   emitOrderEvent,
   getOrderById,
@@ -477,7 +478,7 @@ export function cancelGroupBill(db, merchantId, groupId) {
  * Match one bank statement against every open part in a group bill.
  * Equal amounts across participants are ambiguous unless a UTR resolves them.
  */
-export function reconcileGroupBill(db, merchantId, groupId, entries, { dryRun = false } = {}) {
+export function reconcileGroupBill(db, merchantId, groupId, entries, { dryRun = false, fromFile = false } = {}) {
   const loaded = loadGroup(db, { id: groupId, merchantId });
   const orders = loaded.rows.map(r => r.order);
   if (orders.some(o => o.status === ORDER_STATUS.CANCELLED)) {
@@ -486,7 +487,7 @@ export function reconcileGroupBill(db, merchantId, groupId, entries, { dryRun = 
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new ValidationError('entries must be a non-empty array', 'INVALID_ENTRIES');
   }
-  if (entries.length > MAX_RECONCILE_ENTRIES) {
+  if (entries.length > (fromFile ? MAX_STATEMENT_ROWS : MAX_RECONCILE_ENTRIES)) {
     throw new ValidationError(
       `A paste may carry at most ${MAX_RECONCILE_ENTRIES} entries; import a CSV for a full statement`,
       'TOO_MANY_ENTRIES',
@@ -507,6 +508,8 @@ export function reconcileGroupBill(db, merchantId, groupId, entries, { dryRun = 
   const unmatched = [];
   const ambiguous = [];
 
+  if (fromFile) entries = prioritizeReferences(entries, parts);
+  const usedElsewhere = referenceLookup(db, merchantId);
   const applyEntries = () => {
     for (const entry of entries) {
       const amountPaise = entry && entry.amountPaise != null
@@ -522,24 +525,14 @@ export function reconcileGroupBill(db, merchantId, groupId, entries, { dryRun = 
         throw new ValidationError('Each statement entry needs amountPaise or amountRupees', 'INVALID_ENTRIES');
       }
 
-      const open = parts.filter(p =>
-        p.status !== PART_STATUS.RECONCILED &&
-        p.amount_paise === amountPaise &&
-        (!entry.accountVpa || p.account_vpa.toLowerCase() === String(entry.accountVpa).trim().toLowerCase()));
-
-      let match = open.length === 1 ? open[0] : null;
-      if (!match && utr) {
-        const byUtr = parts.find(p => p.utr === utr && p.status !== PART_STATUS.RECONCILED) || null;
-        if (byUtr && byUtr.amount_paise === amountPaise) match = byUtr;
-      }
-
+      const { open, match } = statementCandidates(parts, entry, amountPaise, utr);
       if (!match) {
         const candidates = open.map(p => ({
           orderId: p.order_id,
           partNo: p.part_no,
           participantName: p.participant_name,
         }));
-        (open.length > 1 ? ambiguous : unmatched).push({ amountPaise, utr, candidates });
+        (open.length ? ambiguous : unmatched).push({ amountPaise, utr, candidates });
         continue;
       }
 
@@ -547,6 +540,11 @@ export function reconcileGroupBill(db, merchantId, groupId, entries, { dryRun = 
         const clash = parts.find(p =>
           (p.order_id !== match.order_id || p.part_no !== match.part_no) && p.utr === utr);
         if (clash) throw new ConflictError('That UTR is already recorded on another part', 'REFERENCE_ALREADY_USED');
+      }
+
+      if (usedElsewhere(match.order_id, utr || match.utr)) {
+        unmatched.push({ amountPaise, utr, candidates: [], reason: 'REFERENCE_ALREADY_USED' });
+        continue;
       }
 
       if (!dryRun) {

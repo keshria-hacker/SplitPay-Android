@@ -187,3 +187,32 @@ test('a full or damaged store cannot silently discard orders', () => {
   store.getItem = () => 'broken';
   assert.throws(() => newOrder(api), /Could not read orders/);
 });
+
+test('a statement credit cannot settle two bills or overwrite an existing reference', () => {
+  const api = loadHost();
+  const first = newOrder(api, 500);
+  const second = newOrder(api, 500);
+  const entry = { amountPaise: 50000, utr: '123456789012' };
+  const host = api.LocalHost;
+  host.observe(first.id, 1, entry.utr);
+  assert.equal(host.reconcile(first.id, [{ ...entry, utr: '654321098765' }], true).matched.length, 0);
+  assert.equal(host.reconcile(first.id, [{ ...entry, accountVpa: 'wrong@bank' }], true).matched.length, 0);
+  assert.equal(host.reconcile(first.id, [entry], true).matched.length, 1);
+  assert.equal(host.get(first.id).reconciledPaise, 0);
+  assert.equal(host.reconcile(first.id, [entry], false).order.reconciledPaise, 50000);
+  assert.throws(() => host.cancel(first.id), /bank matches/);
+  assert.equal(host.reconcile(second.id, [entry], false).unmatched[0].reason, 'REFERENCE_ALREADY_USED');
+  assert.equal(host.get(second.id).reconciledPaise, 0);
+  assert.throws(() => host.reconcile(second.id, [{ ...entry, utr: '123' }], false), /12 digits/);
+});
+
+test('two credits with the same amount require an exact reported UTR', () => {
+  const api = loadHost();
+  const { id } = newOrder(api, 700);
+  const credits = ['123456789012','123456789013'].map(utr => ({ amountPaise:70000, utr, repeatedAmount:true }));
+  assert.equal(api.LocalHost.reconcile(id, credits, false).ambiguous.length, 2);
+  api.LocalHost.observe(id, 1, credits[1].utr);
+  const match = api.LocalHost.reconcile(id, credits, false);
+  assert.equal(match.matched.length, 1);
+  assert.equal(match.matched[0].utr, credits[1].utr);
+});

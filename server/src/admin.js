@@ -970,7 +970,7 @@ ${groupLinks}`,
       const candidates = a.candidates.map(c => (typeof c === 'object'
         ? `${c.participantName || 'participant'} · part ${c.partNo} (${String(c.orderId || '').slice(4, 12).toUpperCase()})`
         : String(c)));
-      const decision = isGroup
+      const decision = candidates.length === 1 ? 'Several credits have this amount. Check the UTR.' : isGroup
         ? `Ambiguous — ${candidates.join(', ')} all match`
         : `Ambiguous — parts ${candidates.join(', ')} all match`;
       rows.push(`<tr class="warn">
@@ -1222,8 +1222,10 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
 
       let entries;
       let warnings = [];
+      let fromFile;
       try {
         const parsed = parseLinesOrCsv(statement);
+        fromFile = !!parsed.headers;
         entries = parsed.entries;
         warnings = parsed.warnings;
       } catch (err) {
@@ -1233,8 +1235,8 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
       const commit = String(form.action || 'preview') === 'commit';
       try {
         const result = isGroup
-          ? reconcileGroupBill(db, target.merchant.id, target.id, entries, { dryRun: !commit })
-          : reconcileOrder(db, target.merchant.id, target.id, entries, { dryRun: !commit });
+          ? reconcileGroupBill(db, target.merchant.id, target.id, entries, { dryRun: !commit, fromFile })
+          : reconcileOrder(db, target.merchant.id, target.id, entries, { dryRun: !commit, fromFile });
         const backPath = isGroup
           ? `/admin/groups/${encodeURIComponent(groupId)}`
           : `/admin/orders/${encodeURIComponent(orderId)}`;
@@ -1287,7 +1289,10 @@ ${table(['Amount', 'Decision', 'UTR'], rows, 'No credit rows in that statement.'
       if (!/^\d{1,7}(\.\d{1,2})?$/.test(amount || '')) {
         throw new ValidationError(`Line ${i + 1}: expected "amount [UTR]"`, 'INVALID_STATEMENT');
       }
-      const utr = tokens.slice(1).find(t => /^\d{12}$/.test(t));
+      const utr = tokens[1];
+      if (tokens.length > 2 || (utr && !/^\d{12}$/.test(utr))) {
+        throw new ValidationError('Check the amount and 12-digit UTR on line ' + (i + 1), 'INVALID_STATEMENT');
+      }
       return { amountRupees: amount, utr };
     });
   }

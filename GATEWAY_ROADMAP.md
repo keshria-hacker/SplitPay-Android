@@ -1,10 +1,10 @@
 # SplitPay phone-first gateway roadmap
 
-**Development roadmap · Android beta 1.3.2.** Start with a merchant who has one Android phone and no computer. Keep Pay and Receive usable without registration, an inbox connection, a subscription or a public server. Add advanced features under Orders and Settings. A laptop remains optional.
+**Development roadmap · Android beta 1.3.3.** Start with a merchant who has one Android phone and no computer. Keep Pay and Receive usable without registration, an inbox connection, a subscription or a public server. Add advanced features under Orders and Settings. A laptop remains optional.
 
 ## Android version targets
 
-The current development build is **1.3.2** (code **6**). The following milestones are proposals. Release each only after its exit tests pass. Increment the Android build code for every distributed build, including patches. The optional gateway and OpenAPI contract have independent versions.
+The current development build is **1.3.3** (code **7**). The following milestones are proposals. Release each only after its exit tests pass. Increment the Android build code for every distributed build, including patches. The optional gateway and OpenAPI contract have independent versions.
 
 | Target | Phase | Main deliverable |
 |---|---|---|
@@ -13,6 +13,12 @@ The current development build is **1.3.2** (code **6**). The following milestone
 | 1.6.0 | 3 | Phone reconciliation, group bills and reports |
 | 1.7.0 | 4 | Optional identity, permissions and observers |
 | 2.0.0 | 5 | Online checkout and merchant SDK |
+
+## Development build 1.3.3
+
+Phone orders now support search, review filters, CSV and TSV preview and reference reuse checks. The Wi-Fi host retains unacknowledged customer reports across restarts. Payers review interrupted transfers before trying again. The order book still uses WebView storage. Phase 1 migration, backups and recovery remain open.
+
+Before release, test a real Android file picker, cancel a UPI app selection, restart during a payment, and stop the merchant app between a Wi-Fi report and its acknowledgement. Verify a signed upgrade over the previous release without clearing app data.
 
 ## Internet checkout pilot in 1.3.2
 
@@ -46,7 +52,7 @@ Preserve existing QR formats, 12-account support, ordinary scanners' primary-acc
 | Counter and delivery | UPI requests | 2 · Optional cash, external card terminal and cash-on-delivery records with accept/decline, outstanding delivery list and minimal address retention. Never collect card details |
 | QR stand and branding | Business QR, fixed request QR and sharing | 2 · Printable stand, shop logo, language, receipt footer, clear account preview and per-order browser QR |
 | Claims and receipts | LAN reports, optional UTR, gateway receipt | 2 · Private itemized phone receipts with amount outstanding, status history and correction requests |
-| Statements and daily close | Local pasted credits and totals. Gateway file imports, reports and CSV | 3 · Phone CSV/TSV preview, duplicate detection, review inbox, dated close and exports |
+| Statements and daily close | Phone and gateway file previews, local pasted credits and totals. Gateway reports and CSV | 3 · Extend duplicate detection, review inbox, dated close and exports |
 | Group bills | Gateway supports equal, weighted and custom shares | 3 · Create, distribute private participant links, cancel and reconcile on the phone |
 | Bank evidence | Optional Android notification listener | 3 · Track source health, deduplicate alerts, review unmatched credits, pair and revoke a second observer device |
 | SMS and email observers | Notification-based signals only | 4 · Prefer consented bank notifications or statement import. Evaluate Gmail OAuth and Android messaging permissions separately. Provide connection health, deletion and disconnect |

@@ -137,6 +137,11 @@ class MainActivity : AppCompatActivity() {
         pendingUpiAttemptId = ""
     }
 
+    /** An app picker can close before an activity is launched. Release that attempt. */
+    fun onUpiNotLaunched(attemptId: String) {
+        binding.webView.callJs("onUpiResult", UpiLauncher.RESULT_NO_APP, "", attemptId, "")
+    }
+
     /** Entry point used by [UpiLauncher] — routes the intent through the result pipe. */
     fun startUpiIntentForResult(intent: Intent, attemptId: String = "") {
         pendingUpiAttemptId = attemptId

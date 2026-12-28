@@ -132,7 +132,7 @@ const LanHost = (() => {
   function pollOnce() {
     if (_claimBusy) return;
     const bridge = native();
-    if (!bridge || !refresh().running) {
+    if (!bridge || (!refresh().running && typeof bridge.hostAckEvents !== 'function')) {
       _renderHostCard();
       return;
     }
@@ -140,9 +140,7 @@ const LanHost = (() => {
     try {
       const events = JSON.parse(bridge.hostEvents() || '[]');
       if (!Array.isArray(events) || !events.length) return;
-      // Hand the drained events to the gateway's claim handler (which applies
-      // the part to the phone's order book). Drain here first so the poll
-      // timer — not just a bank alert — moves a payer's report through.
+      // The gateway acknowledges each report after saving it to the order book.
       if (typeof Gateway !== 'undefined' && typeof Gateway.applyHostEvents === 'function') {
         Gateway.applyHostEvents(events);
       }
@@ -195,10 +193,13 @@ const LanHost = (() => {
   // see LanHost yet. Refresh on resume after a possible service stop.
   _renderHostCard();
   if (typeof document !== 'undefined') {
+    if (typeof native()?.hostAckEvents === 'function') {
+      document.addEventListener('DOMContentLoaded', pollOnce, { once: true });
+    }
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
       _renderHostCard();
-      if (_claimTimer) pollOnce();
+      pollOnce();
     });
   }
 

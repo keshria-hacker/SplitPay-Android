@@ -107,6 +107,12 @@
         if (!S.awaiting || !S.running ||
             (attemptId && S.activeAttemptId && attemptId !== S.activeAttemptId)) return;
 
+        const active = S.activeAttemptId;
+        function afterReturn(callback) {
+          setTimeout(() => {
+            if (S.running && S.activeAttemptId === active && !S.awaiting) callback();
+          }, 350);
+        }
         if (status === 0) {
           S.awaiting = false;
           const idx = S.mode === 'manual' && S.mPendingIdx >= 0 ? S.mPendingIdx : S.cur;
@@ -118,23 +124,30 @@
           }
           if (S.mode === 'auto') {
             hide('a-cd'); hide('a-ts'); show('a-paybig');
-            setTimeout(function () {
+            afterReturn(function () {
               showConfirmSheet(
                 'Part ' + (S.cur + 1) + ' returned',
                 'Verify the payment in your UPI app transaction history before marking it paid.',
                 'auto'
               );
-            }, 350);
+            });
           } else if (S.mPendingIdx >= 0) {
-            setTimeout(function () {
+            afterReturn(function () {
               showConfirmSheet(
                 'Part ' + (idx + 1) + ' returned',
                 'Verify the payment in your UPI app transaction history before marking it paid.',
                 'manual'
               );
-            }, 350);
+            });
           }
           toast('Returned from UPI. Verify the payment before marking it paid.');
+        } else if (status === 3) {
+          S.awaiting = false;
+          S.activeAttemptId = '';
+          S.paymentStatus[S.cur] = 'pending';
+          S.mPendingIdx = -1;
+          persistRun();
+          toast('UPI app did not open. Choose an app or use the QR code.');
         } else if (status === 1) {
           // Some UPI apps, including Paytm for VPAs that do not allow
           // generic intent payments, reject the deep link after launch.
@@ -149,13 +162,13 @@
             hide('a-cd'); hide('a-ts'); show('a-paybig');
           }
           if (typeof showManualQR === 'function' && S.mode === 'manual' && S.mPendingIdx >= 0) {
-            setTimeout(function () {
+            afterReturn(function () {
               if (S.running) showManualQR(S.mPendingIdx);
-            }, 350);
+            });
           } else if (typeof openCurQR === 'function') {
-            setTimeout(function () {
+            afterReturn(function () {
               if (S.running) openCurQR();
-            }, 350);
+            });
           }
         } else if (status === 2) {
           // Returned from UPI without explicit extras (common on Android due to app privacy)
@@ -166,21 +179,21 @@
           }
           if (S.mode === 'auto') {
             hide('a-cd'); hide('a-ts'); show('a-paybig');
-            setTimeout(function () {
+            afterReturn(function () {
               showConfirmSheet(
                 'Part ' + (S.cur + 1) + ' returned',
                 'Did ₹' + (S.splits[S.cur] || 0).toLocaleString('en-IN') + ' process successfully in your UPI app?',
                 'auto'
               );
-            }, 350);
+            });
           } else if (S.mPendingIdx >= 0) {
-            setTimeout(function () {
+            afterReturn(function () {
               showConfirmSheet(
                 'Part ' + (idx + 1) + ' returned',
                 'Did ₹' + (S.splits[idx] || 0).toLocaleString('en-IN') + ' process successfully in your UPI app?',
                 'manual'
               );
-            }, 350);
+            });
           }
         }
       } catch (e) {}
