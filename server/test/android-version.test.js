@@ -1,4 +1,5 @@
 import test from 'node:test';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -21,4 +22,23 @@ test('README and Update open the same APK without a release lookup', () => {
   const link = page.match(/<a [^>]*id="update-download-btn"[^>]*>/)?.[0];
   assert.ok(link?.includes('href="' + url + '"'));
   assert.doesNotMatch(link, /hidden|display:\s*none/);
+});
+
+test('a standalone beta never offers the original package as an update', () => {
+  const js = readFileSync(new URL('../../app/src/main/assets/js/about.js', import.meta.url), 'utf8');
+  for (const beta of [true, false]) {
+    const nodes = {};
+    const document = { getElementById: id => nodes[id] ??= { style: {}, addEventListener() {} } };
+    const link = document.getElementById('update-download-btn');
+    link.href = '/releases/latest/download/SplitPay.apk';
+    const window = { AndroidBridge: { isStandaloneBeta: () => beta } };
+    vm.runInNewContext(js, { document, window });
+    if (beta) {
+      assert.equal(link.href, 'https://github.com/keshria-hacker/SplitPay-Android/releases');
+      assert.equal(nodes['check-update-btn'].style.display, 'none');
+      assert.match(nodes['update-status'].textContent, /SplitPay-Beta\.apk/);
+    } else {
+      assert.equal(link.href, '/releases/latest/download/SplitPay.apk');
+    }
+  }
 });

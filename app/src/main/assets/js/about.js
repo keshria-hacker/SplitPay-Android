@@ -174,6 +174,17 @@ function fmt(n) {
 const REPO_SLUG = 'keshria-hacker/SplitPay-Android';
 const REPO_WEB  = 'https://github.com/' + REPO_SLUG;
 
+// GitHub's latest APK belongs to the original installation. Do not offer
+// that APK as an in-place update for the independently signed beta.
+if (window.AndroidBridge?.isStandaloneBeta?.()) {
+  const link = document.getElementById('update-download-btn');
+  link.href = REPO_WEB + '/releases';
+  link.textContent = 'Browse releases';
+  document.getElementById('update-status').textContent =
+    'This is SplitPay Beta. Choose SplitPay-Beta.apk for this app. The original SplitPay app keeps its own orders.';
+  document.getElementById('check-update-btn').style.display = 'none';
+}
+
 function checkForUpdates() {
   const status = document.getElementById('update-status');
   const button = document.getElementById('check-update-btn');

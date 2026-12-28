@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="beta_app_name" translatable="false">SplitPay Beta</string>
     <string name="app_name">SplitPay</string>
     <string name="app_description">Smart UPI installment splitter for guided large payments</string>
     <string name="dialog_input_hint">Enter value</string>

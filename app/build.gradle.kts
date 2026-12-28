@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Parallel beta installs have a distinct data directory and signing identity.
+val standaloneBeta = providers.gradleProperty("standaloneBeta").orNull == "true"
+
 android {
     namespace  = "com.splitpay.app"
     // compileSdk 37 is the max level AGP 9.4.x can compile against.
@@ -10,6 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "com.splitpay.app"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk        = 24
         // FIX: was 35. Google Play has required new apps AND app updates to
         // target Android 16 (API 36) since August 31, 2026 — an app still
@@ -54,6 +58,10 @@ android {
 
     buildTypes {
         release {
+            if (standaloneBeta) {
+                applicationIdSuffix = ".beta"
+                manifestPlaceholders["appLabel"] = "@string/beta_app_name"
+            }
             isMinifyEnabled   = true
             isShrinkResources = true
             proguardFiles(

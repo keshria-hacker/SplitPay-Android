@@ -4,7 +4,9 @@
 
 ### [⬇ Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)
 
-Android 7.0 and newer · Beta · Direct download from GitHub
+Android 7.0 and newer · Original SplitPay app · Direct download from GitHub
+
+**[Download SplitPay Beta v1.3.3](https://github.com/keshria-hacker/SplitPay-Android/releases/download/SplitPay-BETA-v1.3.3/SplitPay-Beta.apk)** installs a separate app called **SplitPay Beta**. It starts empty. Keep the original app installed to access existing orders, history and saved accounts.
 
 SplitPay is a free Android app for splitting UPI payments and receiving them across up to 12 UPI IDs. Orders live on the merchant’s phone by default. A laptop, cloud account and separate server installation are optional.
 
@@ -442,6 +444,10 @@ sha256sum SplitPay.apk > SplitPay.apk.sha256
 
 Compare the signer fingerprint with the prior signed release. Attach only the verified APK and its checksum to GitHub Releases. Keep the asset name **SplitPay.apk** so the README and in-app download links keep working.
 
+### Standalone beta releases
+
+Use `bash gradlew -PstandaloneBeta=true assembleRelease` for `com.splitpay.app.beta`. Sign with the separate beta keystore. Verify the package, version and signing fingerprint against the previous standalone beta before uploading `SplitPay-Beta.apk` and its checksum to a GitHub prerelease. Keep the original release channel and its `SplitPay.apk` asset separate.
+
 ### Working on just the UI
 
 The WebView UI has no build step of its own — you can iterate on it in a
@@ -532,7 +538,7 @@ elsewhere in these docs have somewhere to point.
 - Open **Reconcile from a bank statement** and choose a CSV or TSV of up to 256 KB and 1,000 credits. **This phone** reads the file offline. A connected gateway receives the file for preview. Review the amounts, UTRs and receiving account before tapping **Match**. A statement is only as reliable as its source.
 - The Wi-Fi host retries delivery of saved customer reports when the app reopens. A report does not confirm receipt.
 
-The GitHub download above tracks the latest published release. This development build uses a separate debug app and its own data.
+The standalone beta uses the release build with its own package and signing certificate. It does not share data with the original app or debug builds.
 
 ### SplitPay BETA v1.3.2 (development build 6)
 
