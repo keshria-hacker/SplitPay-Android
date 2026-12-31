@@ -2,9 +2,13 @@
 
 # SplitPay — Android App
 
-### [⬇ Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)
+## [⬇ Download SplitPay Beta v1.3.3 APK](https://github.com/keshria-hacker/SplitPay-Android/releases/download/SplitPay-BETA-v1.3.3/SplitPay-Beta.apk)
 
-Android 7.0 and newer · Beta · Direct download from GitHub
+Android 7.0 or newer · 2.1 MB · [Release notes and checksum](https://github.com/keshria-hacker/SplitPay-Android/releases/tag/SplitPay-BETA-v1.3.3)
+
+**Already using SplitPay?** The beta installs as a second app with an empty order book. Keep the original app installed to access your orders, history and saved UPI IDs.
+
+[Download the original SplitPay v1.3.2 APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)
 
 SplitPay is a free Android app for splitting UPI payments and receiving them across up to 12 UPI IDs. Orders live on the merchant’s phone by default. A laptop, cloud account and separate server installation are optional.
 
@@ -159,13 +163,13 @@ See [server/README.md](server/README.md) for the API, [server/docs/SELF-HOST.md]
 
 > 🚧 **Beta build** — expect rough edges. Please test with small amounts first.
 
-1. Tap **[Download SplitPay APK](https://github.com/keshria-hacker/SplitPay-Android/releases/latest/download/SplitPay.apk)**. On Redmi, open the download notification or **Files → Downloads → SplitPay.apk**.
+1. Tap **[Download SplitPay Beta v1.3.3](https://github.com/keshria-hacker/SplitPay-Android/releases/download/SplitPay-BETA-v1.3.3/SplitPay-Beta.apk)**. On Redmi, open the download notification or **Files → Downloads → SplitPay-Beta.apk**.
 2. Review the Android installation prompt and tap **Install**. If prompted, allow installation for the browser or file manager you used. You can turn that permission off afterwards.
 3. Make sure at least one UPI app (GPay / PhonePe / Paytm / BHIM) is installed.
 
-**Upgrading from an older beta?** Version 1.3.2 introduces the signed release app. Older debug builds keep their own orders and history. Keep the old app installed until you have saved the records you need.
+**Which app should I open?** Open **SplitPay Beta** for v1.3.3. Open **SplitPay** for your existing records. The two apps store data separately.
 
-[Release notes and checksums](https://github.com/keshria-hacker/SplitPay-Android/releases/latest) · [Build from source](#-build-instructions)
+[Beta release notes and checksum](https://github.com/keshria-hacker/SplitPay-Android/releases/tag/SplitPay-BETA-v1.3.3) · [Original app release](https://github.com/keshria-hacker/SplitPay-Android/releases/tag/SplitPay-BETA-v1.3.2) · [Build from source](#-build-instructions)
 
 ---
 
@@ -525,14 +529,14 @@ A short record of notable fixes and behaviour changes, newest first. The
 full history is in `git log`; this section exists so the cross-references
 elsewhere in these docs have somewhere to point.
 
-### SplitPay BETA v1.3.3 (development build 7)
+### [SplitPay Beta v1.3.3](https://github.com/keshria-hacker/SplitPay-Android/releases/tag/SplitPay-BETA-v1.3.3) (build 7)
 
 - Review each payment after returning from a UPI app. **Still pending** leaves it open. Check the bank history before retrying. Returning to the app or resuming an interrupted payment never marks it paid.
 - Find a request under **Receive → Orders**. Today's totals exclude cancellations and stay unchanged as you filter.
 - Open **Reconcile from a bank statement** and choose a CSV or TSV of up to 256 KB and 1,000 credits. **This phone** reads the file offline. A connected gateway receives the file for preview. Review the amounts, UTRs and receiving account before tapping **Match**. A statement is only as reliable as its source.
 - The Wi-Fi host retries delivery of saved customer reports when the app reopens. A report does not confirm receipt.
 
-The GitHub download above tracks the latest published release. This development build uses a separate debug app and its own data.
+[Source for the signed v1.3.3 beta](https://github.com/keshria-hacker/SplitPay-Android/tree/SplitPay-BETA-v1.3.3) · Android package `com.splitpay.app.beta`
 
 ### SplitPay BETA v1.3.2 (development build 6)
 
