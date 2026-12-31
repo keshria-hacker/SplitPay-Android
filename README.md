@@ -446,6 +446,10 @@ sha256sum SplitPay.apk > SplitPay.apk.sha256
 
 Compare the signer fingerprint with the prior signed release. Attach only the verified APK and its checksum to GitHub Releases. Keep the asset name **SplitPay.apk** so the README and in-app download links keep working.
 
+### Standalone beta releases
+
+Use `bash gradlew -PstandaloneBeta=true assembleRelease` for `com.splitpay.app.beta`. Sign with the separate beta keystore. Verify the package, version and signing fingerprint against the previous standalone beta before uploading `SplitPay-Beta.apk` and its checksum to a GitHub prerelease. Keep the original release channel and its `SplitPay.apk` asset separate.
+
 ### Working on just the UI
 
 The WebView UI has no build step of its own — you can iterate on it in a

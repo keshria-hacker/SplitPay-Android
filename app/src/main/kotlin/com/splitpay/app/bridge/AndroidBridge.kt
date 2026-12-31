@@ -513,6 +513,9 @@ class AndroidBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun isStandaloneBeta(): Boolean = activity.packageName == "com.splitpay.app.beta"
+
+    @JavascriptInterface
     fun checkForUpdates(url: String) {
         activity.runOnUiThread {
             try {
