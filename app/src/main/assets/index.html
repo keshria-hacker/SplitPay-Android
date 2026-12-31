@@ -1033,7 +1033,7 @@
         <div id="net-pair">
           <p>Send private browser links to customers on other networks. Use your own Cloudflare account. Free plans have limits. You can set this up from a phone.</p>
           <ol>
-            <li>Open <a href="https://dash.cloudflare.com/">Cloudflare</a> → Workers &amp; Pages. Import your <a href="https://github.com/keshria-hacker/SplitPay-Android/tree/development">SplitPay fork</a>. Select the development branch with <code>wrangler.jsonc</code>. Use the repository root, no build command and <code>npx wrangler deploy</code>.</li>
+            <li>Open <a href="https://dash.cloudflare.com/">Cloudflare</a> → Workers &amp; Pages. Import your <a href="https://github.com/keshria-hacker/SplitPay-Android/tree/SplitPay">SplitPay fork</a>. Name the Worker <code>splitpay-android</code>. Set the production branch to <b>SplitPay</b>. Use the repository root, no build command and <code>npx wrangler deploy</code>. Wait for production to deploy before using previews.</li>
             <li>Copy a new key below. In the Worker’s Settings, add a secret named <code>SPLITPAY_KEY</code>, paste your key and deploy. Keep this key private.</li>
             <li>Paste the Worker address below and connect once. If already set up, use the existing key.</li>
           </ol>

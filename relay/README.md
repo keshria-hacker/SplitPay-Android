@@ -7,10 +7,16 @@ A shop can keep its order book on Android and send a customer a private browser 
 ## Set up from a phone
 
 1. In GitHub, fork the project. Include the branch containing `wrangler.jsonc` and the `relay` directory. When forking, clear the option to copy only the default branch if necessary. Check that those files appear in your fork.
-2. Open the [Cloudflare dashboard](https://dash.cloudflare.com/) in a browser. In **Workers & Pages**, create a Worker by importing the GitHub repository. Give Cloudflare access only to the fork. Select the branch with the Worker files. Use the repository root, leave the build command empty and use `npx wrangler deploy` as the deploy command. Choose a workers.dev subdomain if prompted. The repository config creates the **BILLS** binding. Do not deploy this as a static Pages site.
+2. Open the [Cloudflare dashboard](https://dash.cloudflare.com/) in a browser. In **Workers & Pages**, create a Worker by importing the GitHub repository. Give Cloudflare access only to the fork. Set the Worker name to **splitpay-android**, matching `name` in `wrangler.jsonc`. Choose **SplitPay** as the production branch. Use the repository root, leave the build command empty and set the deploy command to `npx wrangler deploy`. Finish the first production deployment before trying a branch preview. Choose a workers.dev subdomain if prompted. The repository config creates the **BILLS** binding. Do not deploy this as a static Pages site.
 3. In SplitPay, open **Settings → Internet hosting → Create & copy private key**. Keep the field filled and store the key in a password manager. Use a different key for each shop.
 4. In the deployed Worker’s **Settings → Variables and Secrets**, add a **Secret** named `SPLITPAY_KEY`. Paste the key and deploy the change. Keep it out of Git, messages and screenshots. Clear the clipboard when done. Do not enter a Cloudflare account password or API token in SplitPay.
-5. Copy the production address, for example `https://splitpay-checkout.yourshop.workers.dev`. In SplitPay paste it into **Worker address**, restore the setup key if needed, then tap **Connect host**. A successful check stores the address and key together using Android Keystore. Control updates to the Worker from a reviewed branch.
+5. Copy the production address, for example `https://splitpay-android.yourshop.workers.dev`. In SplitPay paste it into **Worker address**, restore the setup key if needed, then tap **Connect host**. A successful check stores the address and key together using Android Keystore. Control updates to the Worker from a reviewed branch.
+
+## If Cloudflare says “This Worker does not exist on your account”
+
+A branch preview needs an existing Worker. Open **Workers & Pages** in the account that owns the project. Check **Settings → Build** for the connected repository, production branch and Worker name. Run the production deploy first. If the Worker was deleted, recreate it from the repository and set the private secret again. After production succeeds, retry the failed preview. The phone uses the production address.
+
+If your shop already uses a different Worker name, keep that name in your fork’s `wrangler.jsonc` and Cloudflare settings. Changing names creates a separate deployment and does not move existing links, stored bills or secrets.
 
 ## Use it
 
